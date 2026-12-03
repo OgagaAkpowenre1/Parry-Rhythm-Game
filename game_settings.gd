@@ -1,0 +1,29 @@
+class_name GameSettings
+# Tiny persistent settings store (user://settings.cfg).
+#   GameSettings.get_offset()      seconds to add to the song clock; 0.0 if never calibrated
+#   GameSettings.set_offset(0.045) save it
+#   GameSettings.has_calibrated()
+# Find the file with Project > Open User Data Folder.
+
+const PATH = "user://settings.cfg"
+
+
+static func get_offset():
+	var cfg = ConfigFile.new()
+	if cfg.load(PATH) != OK:
+		return 0.0
+	return float(cfg.get_value("timing", "offset", 0.0))
+
+
+static func has_calibrated():
+	var cfg = ConfigFile.new()
+	if cfg.load(PATH) != OK:
+		return false
+	return cfg.has_section_key("timing", "offset")
+
+
+static func set_offset(seconds):
+	var cfg = ConfigFile.new()
+	cfg.load(PATH)          # keep any other saved settings; a missing file is fine
+	cfg.set_value("timing", "offset", seconds)
+	cfg.save(PATH)

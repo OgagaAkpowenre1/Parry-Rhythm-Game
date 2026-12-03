@@ -1,0 +1,15 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+path="res://.import/audio.mp3-fb219f2822e7d07af45d29df36611564.mp3str"
+
+[deps]
+
+source_file="res://songs/rfc/audio.mp3"
+dest_files=[ "res://.import/audio.mp3-fb219f2822e7d07af45d29df36611564.mp3str" ]
+
+[params]
+
+loop=true
+loop_offset=0

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="480" viewBox="0 0 640 480">
+
+<g transform="translate(640,0) scale(-1,1)">
+<g id="far_thigh" inkscape:label="far_thigh" inkscape:groupmode="layer" fill="#1a1b29" opacity="1.0">
+<path d="M226.67,301.30 L201.17,357.95 A12.00,12.00 0 0 0 222.38,369.19 L254.95,316.28 A16.00,16.00 0 0 0 226.67,301.30 Z"/>
+</g>
+<g id="far_shin" inkscape:label="far_shin" inkscape:groupmode="layer" fill="#1a1b29" opacity="1.0">
+<path d="M203.76,354.64 L162.59,395.60 A9.00,9.00 0 0 0 174.60,409.00 L219.79,372.50 A12.00,12.00 0 0 0 203.76,354.64 Z"/>
+</g>
+<g id="far_foot" inkscape:label="far_foot" inkscape:groupmode="layer" fill="#1a1b29" opacity="1.0">
+<path d="M160.12,401.84 L183.35,423.99 A3.50,3.50 0 0 0 188.56,419.31 L169.06,393.82 A6.00,6.00 0 0 0 160.12,401.84 Z"/>
+</g>
+<g id="far_upper_arm" inkscape:label="far_upper_arm" inkscape:groupmode="layer" fill="#1a1b29" opacity="1.0">
+<path d="M242.81,242.63 L262.44,284.34 A10.00,10.00 0 0 0 281.05,277.02 L267.00,233.12 A13.00,13.00 0 0 0 242.81,242.63 Z"/>
+</g>
+<g id="far_forearm" inkscape:label="far_forearm" inkscape:groupmode="layer" fill="#1a1b29" opacity="1.0">
+<path d="M279.87,286.50 L303.85,249.55 A8.00,8.00 0 0 0 290.84,240.24 L263.61,274.86 A10.00,10.00 0 0 0 279.87,286.50 Z"/>
+</g>
+<g id="far_hand" inkscape:label="far_hand" inkscape:groupmode="layer" fill="#1a1b29" opacity="1.0">
+<path d="M293.08,237.58 a9.50,9.50 0 1,0 19.00,0 a9.50,9.50 0 1,0 -19.00,0 Z"/>
+</g>
+<g id="scarf" inkscape:label="scarf" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M233.60,219.29 L203.37,239.90 A1.50,1.50 0 0 0 204.85,242.51 L238.04,227.12 A4.50,4.50 0 0 0 233.60,219.29 Z"/>
+</g>
+<g id="torso" inkscape:label="torso" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M262.19,313.97 L284.89,233.04 A25.00,25.00 0 0 0 236.29,221.26 L219.43,303.61 A22.00,22.00 0 0 0 262.19,313.97 Z"/>
+</g>
+<g id="head" inkscape:label="head" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M247.23,208.73 a18.00,18.00 0 1,0 36.00,0 a18.00,18.00 0 1,0 -36.00,0 Z M281.23,210.69 L285.83,217.01 L279.28,218.45 Z"/>
+</g>
+<g id="wraps_near" inkscape:label="wraps_near" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M302.23,224.58 a11.50,11.50 0 1,0 23.00,0 a11.50,11.50 0 1,0 -23.00,0 Z"/>
+</g>
+<g id="near_thigh" inkscape:label="near_thigh" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M226.79,316.51 L260.21,368.89 A12.00,12.00 0 0 0 281.23,357.31 L254.82,301.07 A16.00,16.00 0 0 0 226.79,316.51 Z"/>
+</g>
+<g id="near_shin" inkscape:label="near_shin" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M258.74,363.79 L265.07,421.52 A9.00,9.00 0 0 0 283.04,420.48 L282.70,362.41 A12.00,12.00 0 0 0 258.74,363.79 Z"/>
+</g>
+<g id="near_foot" inkscape:label="near_foot" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M268.41,427.33 L300.21,423.00 A3.50,3.50 0 0 0 299.81,416.01 L267.72,415.35 A6.00,6.00 0 0 0 268.41,427.33 Z"/>
+</g>
+<g id="near_upper_arm" inkscape:label="near_upper_arm" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M251.22,248.14 L284.75,279.77 A10.00,10.00 0 0 0 299.39,266.15 L270.25,230.43 A13.00,13.00 0 0 0 251.22,248.14 Z"/>
+</g>
+<g id="near_forearm" inkscape:label="near_forearm" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M301.20,277.04 L317.35,236.07 A8.00,8.00 0 0 0 302.75,229.53 L282.95,268.87 A10.00,10.00 0 0 0 301.20,277.04 Z"/>
+</g>
+<g id="near_hand" inkscape:label="near_hand" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M304.23,224.58 a9.50,9.50 0 1,0 19.00,0 a9.50,9.50 0 1,0 -19.00,0 Z"/>
+</g>
+</g>
+</svg>
