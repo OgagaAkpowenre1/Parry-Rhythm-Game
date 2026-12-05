@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:xlink="http://www.w3.org/1999/xlink" width="560" height="460" viewBox="0 0 560 460">
+
+<g transform="translate(560,0) scale(-1,1)">
+<g id="far_thigh" inkscape:label="far_thigh" inkscape:groupmode="layer" fill="#1d1e2b" opacity="1.0">
+<path d="M190.17,297.20 L158.21,348.07 A9.00,9.00 0 0 0 172.96,358.39 L209.83,310.96 A12.00,12.00 0 0 0 190.17,297.20 Z"/>
+</g>
+<g id="far_shin" inkscape:label="far_shin" inkscape:groupmode="layer" fill="#1d1e2b" opacity="1.0">
+<path d="M160.42,345.86 L112.42,381.91 A7.00,7.00 0 0 0 120.45,393.38 L170.75,360.60 A9.00,9.00 0 0 0 160.42,345.86 Z"/>
+</g>
+<g id="far_foot" inkscape:label="far_foot" inkscape:groupmode="layer" fill="#1d1e2b" opacity="1.0">
+<path d="M108.08,386.17 L127.34,409.31 A3.50,3.50 0 0 0 133.07,405.30 L117.91,379.29 A6.00,6.00 0 0 0 108.08,386.17 Z"/>
+</g>
+<g id="far_upper_arm" inkscape:label="far_upper_arm" inkscape:groupmode="layer" fill="#1d1e2b" opacity="1.0">
+<path d="M195.48,246.21 L222.02,278.89 A7.00,7.00 0 0 0 233.49,270.86 L211.86,234.74 A10.00,10.00 0 0 0 195.48,246.21 Z"/>
+</g>
+<g id="far_forearm" inkscape:label="far_forearm" inkscape:groupmode="layer" fill="#1d1e2b" opacity="1.0">
+<path d="M233.82,278.38 L252.95,243.24 A6.00,6.00 0 0 0 242.56,237.24 L221.70,271.38 A7.00,7.00 0 0 0 233.82,278.38 Z"/>
+</g>
+<g id="far_hand" inkscape:label="far_hand" inkscape:groupmode="layer" fill="#1d1e2b" opacity="1.0">
+<path d="M243.76,234.18 a7.50,7.50 0 1,0 15.00,0 a7.50,7.50 0 1,0 -15.00,0 Z"/>
+</g>
+<g id="belt" inkscape:label="belt" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M184.96,297.94 L157.57,313.68 A1.00,1.00 0 0 0 158.45,315.47 L187.61,303.32 A3.00,3.00 0 0 0 184.96,297.94 Z M183.85,298.88 L165.42,327.97 A1.00,1.00 0 0 0 167.04,329.14 L188.72,302.38 A3.00,3.00 0 0 0 183.85,298.88 Z"/>
+</g>
+<g id="torso" inkscape:label="torso" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M215.91,305.75 L226.63,232.47 A19.00,19.00 0 0 0 188.84,228.50 L184.09,302.41 A16.00,16.00 0 0 0 215.91,305.75 Z"/>
+</g>
+<g id="head" inkscape:label="head" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M193.51,213.58 a16.00,16.00 0 1,0 32.00,0 a16.00,16.00 0 1,0 -32.00,0 Z M223.64,213.05 L229.09,218.65 L222.81,221.01 Z"/>
+</g>
+<g id="headband" inkscape:label="headband" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M194.37,206.86 L160.40,214.58 A1.00,1.00 0 0 0 160.74,216.55 L195.32,212.38 A2.80,2.80 0 0 0 194.37,206.86 Z M193.30,207.29 L165.64,227.72 A1.00,1.00 0 0 0 166.74,229.39 L196.39,211.96 A2.80,2.80 0 0 0 193.30,207.29 Z"/>
+</g>
+<g id="near_thigh" inkscape:label="near_thigh" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M190.17,310.96 L227.04,358.39 A9.00,9.00 0 0 0 241.79,348.07 L209.83,297.20 A12.00,12.00 0 0 0 190.17,310.96 Z"/>
+</g>
+<g id="near_shin" inkscape:label="near_shin" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M225.45,354.01 L232.67,413.61 A7.00,7.00 0 0 0 246.62,412.39 L243.38,352.44 A9.00,9.00 0 0 0 225.45,354.01 Z"/>
+</g>
+<g id="near_foot" inkscape:label="near_foot" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M234.19,419.50 L263.86,414.39 A3.50,3.50 0 0 0 263.25,407.42 L233.14,407.55 A6.00,6.00 0 0 0 234.19,419.50 Z"/>
+</g>
+<g id="near_upper_arm" inkscape:label="near_upper_arm" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M203.90,249.29 L240.03,270.93 A7.00,7.00 0 0 0 248.06,259.46 L215.37,232.91 A10.00,10.00 0 0 0 203.90,249.29 Z"/>
+</g>
+<g id="near_forearm" inkscape:label="near_forearm" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M250.38,268.15 L266.38,231.48 A6.00,6.00 0 0 0 255.51,226.40 L237.70,262.23 A7.00,7.00 0 0 0 250.38,268.15 Z"/>
+</g>
+<g id="near_hand" inkscape:label="near_hand" inkscape:groupmode="layer" fill="#07070b" opacity="1.0">
+<path d="M256.40,222.60 a7.50,7.50 0 1,0 15.00,0 a7.50,7.50 0 1,0 -15.00,0 Z"/>
+</g>
+</g>
+</svg>

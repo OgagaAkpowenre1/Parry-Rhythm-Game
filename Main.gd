@@ -36,8 +36,8 @@ extends Node2D
 # "ranged": fires a bullet that flies for BULLET_TRAVEL seconds and lands at "t"
 # "melee" : lunges toward the player during the telegraph and strikes at "t"
 # For melee, also set ENEMY_DIR to a melee fighter, e.g. "res://enemy/swordsman_"
-const ENEMY_KIND = "melee"
-const ENEMY_DIR = "res://brawler/brawler_"
+const ENEMY_KIND = "ranged"
+const ENEMY_DIR = "res://gunman/gunman_"
 const PLAYER_DIR = "res://player/swordsman_"
 
 # ---- timing -----------------------------------------------------------------
@@ -64,7 +64,7 @@ const STAGGER_TIME = 0.18
 const PLAYER_FLINCH = 0.25
 
 # ---- dodge ------------------------------------------------------------------
-const DODGE_ACTION = "ui_accept"  # Space / Enter by default. Add a custom input action later.
+const DODGE_ACTION = "ui_dodge"  # Space / Enter by default. Add a custom input action later.
 const DODGE_WINDOW = 0.12         # +/- seconds around "t" for a successful dodge
 const DODGE_LOCKOUT = 0.5         # a mistimed dodge locks the key out this long (stops mashing)
 
@@ -75,6 +75,8 @@ const PLAYER_HOLD = 0.12         # strike / hit pose hold
 const DODGE_HOLD = 0.2           # dodge pose hold
 const PLAYER_REC_TIME = 0.25     # time spent easing back to idle
 const REC_FRAMES = 4             # MUST match fighters.py --recover-frames (default 4)
+const IDLE_FRAMES = 8            # MUST match fighters.py --idle-frames (default 8)
+const IDLE_PERIOD = 1.0          # seconds per breathing cycle; set to a beat length to bob in time
 
 # ---- feedback ---------------------------------------------------------------
 const MSG_TIME = 0.6             # how long label messages stay up (seconds)
@@ -110,7 +112,7 @@ const SHOW_HIT_METER = true             # F3 toggles it while playing
 const ATTEMPT_RADIUS = 0.35             # presses this close to an attack count as attempts at it
 const CALIBRATION_SCENE = "res://calibration.tscn"   # F4 opens it
 
-const MAP_DIR = "res://songs/rfc/"
+const MAP_DIR = "res://songs/ml/"
 const MAP_FILE = "map.osu"
 const MIN_GAP = 0.9            # try 0.5 for denser charts
 const START_AFTER = 1.5
@@ -152,6 +154,7 @@ var bullets = []
 
 var enemy_home = Vector2.ZERO
 var lunge_dist = 0.0
+var cfg = {}                     # settings handed to FightKit (the shared timeline code)
 var lunge = 0.0
 var knock = 0.0
 
@@ -238,6 +241,20 @@ func _ready():
 	music.stream = load(MAP_DIR + chart.audio)
 	# or, from the tap recorder:
 	# attacks = ChartLoader.load_json("user://chart.json")
+	cfg = {
+		"ranged": ranged,
+		"telegraph": telegraph,
+		"travel": BULLET_TRAVEL,
+		"seq_len": SEQ_LEN,
+		"strike_show": STRIKE_SHOW,
+		"fake_retract": FAKE_RETRACT,
+		"tele_min": TELE_MIN,
+		"lunge_dist": lunge_dist,
+		"lunge_start": LUNGE_START,
+		"idle_frames": IDLE_FRAMES,
+		"idle_period": IDLE_PERIOD,
+		"rec_frames": REC_FRAMES,
+	}
 	_prepare_attacks()
 
 	# the enemy's rhythm: enough for BREAK_RATIO of the attacks that can be parried
@@ -264,8 +281,21 @@ func _ready():
 			var key = "seq_%s_%02d" % [d, i]
 			e_tex[key] = load(ENEMY_DIR + key + ".svg")
 
+	# enemy idle loop and recoveries (strike follow-through, hit -> idle)
+	for i in range(IDLE_FRAMES):
+		var ik = "idle_%02d" % i
+		e_tex[ik] = load(ENEMY_DIR + ik + ".svg")
+	for d in DIRS:
+		for kind in ["strike_", "hit_"]:
+			for i in range(REC_FRAMES):
+				var rk = "rec_%s%s_%d" % [kind, d, i]
+				e_tex[rk] = load(ENEMY_DIR + rk + ".svg")
+
 	# player poses
 	p_tex["idle"] = load(PLAYER_DIR + "idle.svg")
+	for i in range(IDLE_FRAMES):
+		var pik = "idle_%02d" % i
+		p_tex[pik] = load(PLAYER_DIR + pik + ".svg")
 	for d in DIRS:
 		p_tex["strike_" + d] = load(PLAYER_DIR + "strike_" + d + ".svg")
 		p_tex["hit_" + d] = load(PLAYER_DIR + "hit_" + d + ".svg")
@@ -313,7 +343,7 @@ func song_time():
 # When the enemy's strike pose appears. Ranged: the moment the gun fires, which is
 # BULLET_TRAVEL before the chart time. Melee: the chart time itself.
 func anim_time(a):
-	return a.t - (BULLET_TRAVEL if ranged else 0.0)
+	return FightKit.anim_time(a, cfg)
 
 
 func is_fake(a):
@@ -325,31 +355,7 @@ func is_fake(a):
 #   hold : extra seconds the enemy waits at the wind-up keyframe before striking (delayed strike)
 #   show : how long the strike (or a feint's pull-back) stays up, capped so quick follow-ups fit
 func _prepare_attacks():
-	var prev_end = -1000.0
-	for i in range(attacks.size()):
-		var a = attacks[i]
-		var ta = anim_time(a)
-
-		var show = FAKE_RETRACT if is_fake(a) else STRIKE_SHOW
-		if i + 1 < attacks.size():
-			var gap = anim_time(attacks[i + 1]) - ta
-			show = min(show, max(0.08, gap * 0.6))
-
-		var hold = 0.0 if is_fake(a) else float(a.get("hold", 0.0))
-		var tele = telegraph
-		var avail = ta - prev_end          # time since the previous animation finished
-		if avail >= telegraph + hold:
-			pass                           # room for the full wind-up and the hold
-		elif avail >= telegraph:
-			hold = avail - telegraph       # keep what fits of the hold
-		else:
-			hold = 0.0                     # a double: squeeze the wind-up into the gap
-			tele = max(avail, TELE_MIN)
-
-		a["tele"] = tele
-		a["hold"] = hold
-		a["show"] = show
-		prev_end = ta + show
+	attacks = FightKit.prepare(attacks, cfg)
 
 
 func _process(delta):
@@ -392,7 +398,7 @@ func _process(delta):
 			else:
 				phase = "strike"
 				ff = SEQ_LEN
-				pose = ("strike_dodge_" if kind_of(cur) == "dodge" else "strike_") + cur.dir
+				pose = FightKit.strike_pose(cur, t, cfg)
 				if not fired:
 					fired = true
 					if ranged:
@@ -426,10 +432,12 @@ func _process(delta):
 		enemy.texture = e_tex["hit_" + hit_dir]
 	elif pose != "idle":
 		enemy.texture = e_tex[pose]
-	elif t < stagger_until or broken:
-		enemy.texture = e_tex["stagger"]
+	elif broken:
+		enemy.texture = e_tex["stagger"]            # a broken enemy stays slumped
+	elif t < stagger_until:
+		enemy.texture = e_tex[FightKit.rec_key("hit_" + hit_dir, t - hit_until, STAGGER_TIME, cfg)]
 	else:
-		enemy.texture = e_tex["idle"]
+		enemy.texture = e_tex[FightKit.idle_key(t, cfg)]
 
 	# 5. player texture
 	_update_player(t)
@@ -447,45 +455,34 @@ func _process(delta):
 
 
 # ---- wind-up timeline ---------------------------------------------------------
+# The maths for this lives in fight_kit.gd, shared with the editor preview (fight_stage.gd).
+# The functions below just hand over to it.
 # The wind-up is SEQ_LEN frames at an equal time step. Frame 8 of 12 is the wind-up keyframe.
 # A delayed strike plays frames 0-8, WAITS there for "hold" seconds, then plays the last
 # frames at the normal speed. With hold = 0 this is the same uniform mapping as before.
 
 func _hold_idx():
-	return int(SEQ_LEN * 2.0 / 3.0)
+	return FightKit.hold_idx(cfg)
 
 
 # [when the hold starts, when it ends]
 func _hold_times(a, ta):
-	var hi = float(_hold_idx())
-	var t_start = ta - a.tele - a.hold
-	var t_hold_start = t_start + a.tele * (hi / SEQ_LEN)
-	return [t_hold_start, t_hold_start + a.hold]
+	return FightKit.hold_times(a, ta, cfg)
 
 
 # position in the sequence, in frames, at song time t
 func _frame_float(t, ta, a):
-	var hi = float(_hold_idx())
-	var ht = _hold_times(a, ta)
-	var t_start = ta - a.tele - a.hold
-	if t < ht[0]:
-		return (t - t_start) / (a.tele * (hi / SEQ_LEN)) * hi
-	elif t < ht[1]:
-		return hi
-	return hi + (t - ht[1]) / (ta - ht[1]) * (SEQ_LEN - hi)
+	return FightKit.frame_float(t, ta, a, cfg)
 
 
 # 0 .. SEQ_LEN-1
 func _frame_index(ff):
-	return int(clamp(int(ff), 0, SEQ_LEN - 1))
+	return FightKit.frame_index(ff, cfg)
 
 
 # how far the melee enemy has lunged at sequence progress p (0-1; eases in toward contact)
 func lunge_curve(p):
-	if lunge_dist <= 0.0 or p <= LUNGE_START:
-		return 0.0
-	var u = clamp((p - LUNGE_START) / (1.0 - LUNGE_START), 0.0, 1.0)
-	return lunge_dist * u * u
+	return FightKit.lunge_curve(p, cfg)
 
 
 # ---- ghosts -----------------------------------------------------------------
@@ -708,14 +705,14 @@ func set_player(pose, hold, t):
 func _update_player(t):
 	var e = t - player_start
 	if player_pose == "idle" or e < 0.0:
-		player.texture = p_tex["idle"]
+		player.texture = p_tex[FightKit.idle_key(t + 0.4, cfg)]
 	elif e < player_hold:
 		player.texture = p_tex[player_pose]
 	elif e < player_hold + PLAYER_REC_TIME:
 		var idx = int(clamp(int((e - player_hold) / PLAYER_REC_TIME * REC_FRAMES), 0, REC_FRAMES - 1))
 		player.texture = p_tex["rec_%s_%d" % [player_pose, idx]]
 	else:
-		player.texture = p_tex["idle"]
+		player.texture = p_tex[FightKit.idle_key(t + 0.4, cfg)]
 
 
 # ---- feedback -----------------------------------------------------------------

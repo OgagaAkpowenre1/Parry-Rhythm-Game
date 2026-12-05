@@ -21,6 +21,22 @@ extends Node
 #   [  and  ]       nudge the selected tap earlier / later by 10 ms (hold Shift: 1 ms)
 #   Backspace       remove the selected tap, or undo the most recently recorded one
 #
+# LIVE PREVIEW (a small stage above the timeline shows the fight playing out as you chart)
+#   A     toggle autoplay: a perfect player parries / dodges every attack, so you also see the
+#         enemy's reactions. Off: you see the attacks coming at an idle player.
+#   V     show / hide the preview
+#   L     loop around the selected tap while playing, to tune one moment over and over
+#   The label warns when a wind-up had to be squeezed or a hold trimmed to fit the gap.
+#
+# MOVING AROUND (everything stays in sync with the preview)
+#   Click / drag empty timeline   scrub          Middle-drag anywhere   scrub
+#   Overview bar (top strip)      click / drag to jump anywhere in the song
+#   Mouse wheel                   scroll the timeline (Shift = fine). Ctrl + wheel = zoom
+#   ,  and  .                     step back / forward 0.1 s   (Shift 0.01 s, Ctrl 1 s)
+#   PageUp / PageDown             jump to the previous / next tap and select it
+#   Home / End                    start / end of the song
+#   Zoom in all the way for ~0.5 ms per pixel when placing something precisely.
+#
 # TRANSPORT
 #   Space play/pause    R restart    Enter save now (also autosaves after every change)
 #   Taps can also be placed while PAUSED: scrub, then press an arrow to drop one right there.
@@ -33,7 +49,18 @@ export var load_existing = true         # continue editing the saved chart if th
 export var autosave = true              # save after every change (a .bak of the old file is kept)
 export(AudioStream) var tick_sound      # optional click when a tap is recorded
 
+# live fight preview (needs fight_kit.gd, fight_stage.gd and silhouette_tint.shader)
+export var preview_enabled = true
+export var enemy_kind = "melee"                      # "ranged" (bullets) or "melee" (lunges)
+export var enemy_dir = "res://karate/karate_"          # same sprite folders as the game
+export var player_dir = "res://player/swordsman_"
+export var preview_pos = Vector2(0, 100)              # top-left of the preview area, in pixels
+export var preview_size = Vector2(0, 0)               # (0, 0) = full width, down to half the screen
+
 const NUDGE = 0.010
+const LOOP_BEFORE = 2.5       # seconds before the selected tap that looping restarts at
+const LOOP_AFTER = 1.5        # seconds after it that looping wraps around
+const SEEK_THROTTLE_MS = 60   # while playing, restart the audio at most this often when dragging
 const HOLD_STEPS = [0.0, 0.3, 0.45, 0.6]
 
 var keys = {KEY_UP: "up", KEY_DOWN: "down", KEY_RIGHT: "side"}
@@ -47,6 +74,10 @@ var calibration: float = 0.0
 var backed_up: bool = false
 var counts_text: String = ""
 var tick = null
+var stage = null
+var _pending_play = -1.0      # audio position waiting to be played (rate-limited seeks while playing)
+var _last_play_ms = 0
+var loop_on = false
 
 onready var music = $Music
 onready var label: Label = get_node_or_null("UI/InfoLabel")
@@ -75,6 +106,7 @@ func _ready():
 	if timeline:
 		timeline.connect("seek_requested", self, "_on_seek_requested")
 		timeline.connect("tap_selected", self, "_on_tap_selected")
+		timeline.song_length = song.get_length()
 
 	# Stamp taps with the same clock the game uses, so a chart recorded here lines up in play.
 	calibration = GameSettings.get_offset() if use_saved_calibration else 0.0
@@ -87,6 +119,15 @@ func _ready():
 	if load_existing:
 		_load()
 
+	if preview_enabled:
+		var vs = get_viewport().size
+		var area = preview_size
+		if area.x <= 0.0 or area.y <= 0.0:
+			area = Vector2(vs.x - preview_pos.x, max(150.0, vs.y * 0.5 - preview_pos.y))
+		stage = load("res://fight_stage.gd").new()
+		add_child(stage)
+		stage.setup(Rect2(preview_pos, area), enemy_kind, enemy_dir, player_dir)
+
 	_seek_to(0.0)
 	_sync_timeline()
 	_recount()
@@ -94,6 +135,21 @@ func _ready():
 
 
 func _process(_delta):
+	if stage:
+		stage.show_time(song_time())       # also while paused / scrubbing
+
+	if loop_on and is_playing and selected_tap_index >= 0 and selected_tap_index < taps.size():
+		var sel_t = taps[selected_tap_index].t
+		if song_time() > sel_t + LOOP_AFTER:
+			_seek_to(max(0.0, sel_t - LOOP_BEFORE))
+
+	# Dragging the timeline while playing would restart the audio on every mouse movement,
+	# which stutters. Restart it at most every SEEK_THROTTLE_MS, always landing on the latest spot.
+	if _pending_play >= 0.0 and OS.get_ticks_msec() - _last_play_ms >= SEEK_THROTTLE_MS:
+		music.play(_pending_play)
+		_pending_play = -1.0
+		_last_play_ms = OS.get_ticks_msec()
+
 	if is_playing:
 		if not music.playing:
 			# Stream ended or failed to start
@@ -102,16 +158,25 @@ func _process(_delta):
 			return
 
 		# Keep paused_time locked to the actual hardware playback position
-		paused_time = music.get_playback_position()
-		if timeline:
-			timeline.current_time = song_time()
+		if _pending_play < 0.0:
+			paused_time = music.get_playback_position()
+			if timeline:
+				timeline.current_time = song_time()
 		_update_ui()
 
 
 # Use this for timestamping taps (compensates for hardware/mixing delay + saved calibration)
+# paused_time is a position in the AUDIO. song_time() is chart time = audio + calibration, which is
+# what the game compares attacks against. They differ by _offset(), so convert in both directions;
+# otherwise the playhead jumps by that amount whenever you pause, and taps placed while paused
+# land that much off.
+func _offset() -> float:
+	return calibration + latency_offset
+
+
 func song_time() -> float:
-	if not is_playing:
-		return paused_time
+	if not is_playing or _pending_play >= 0.0:
+		return max(0.0, paused_time + _offset())
 	var pos = music.get_playback_position()
 	var latency = AudioServer.get_output_latency()
 	var mix = AudioServer.get_time_since_last_mix()
@@ -125,28 +190,38 @@ func _toggle_play_pause():
 		return
 
 	if is_playing:
-		# Save the exact track position, NOT the latency-offset song_time()
-		paused_time = music.get_playback_position()
+		# Save the audio position you were actually hearing (position + time since the last mix
+		# - output latency), so resuming continues from exactly where you paused.
+		if _pending_play < 0.0:
+			paused_time = max(0.0, music.get_playback_position() \
+				+ AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
+		_pending_play = -1.0
 		music.stop()
 		is_playing = false
 	else:
 		music.play(max(0.0, paused_time))
+		_last_play_ms = OS.get_ticks_msec()
 		is_playing = true
 	_update_ui()
 
 
 func _restart():
 	is_playing = false
+	_pending_play = -1.0
 	music.stop()
 	_seek_to(0.0)
 
 
+# target_time is chart time (what the timeline and the taps use)
 func _seek_to(target_time: float):
-	paused_time = max(0.0, target_time)
+	var length = song.get_length() if song else 0.0
+	if length > 0.0:
+		target_time = min(target_time, length + _offset() - 0.05)
+	paused_time = max(0.0, target_time - _offset())
 	if is_playing:
-		music.play(paused_time)
+		_pending_play = paused_time          # applied, rate-limited, in _process
 	if timeline:
-		timeline.current_time = paused_time
+		timeline.current_time = max(0.0, target_time)
 	_update_ui()
 
 
@@ -161,8 +236,15 @@ func _on_tap_selected(index: int):
 	_update_ui()
 
 
+# In Godot 3 an AudioStreamPlayer also emits "finished" when stop() is called, so pausing used
+# to land here and reset the song to 0. Only treat it as the end of the song if we really were
+# at the end.
 func _on_song_finished():
+	var length = song.get_length() if song else 0.0
+	if length > 0.0 and paused_time < length - 0.3:
+		return
 	is_playing = false
+	_pending_play = -1.0
 	_seek_to(0.0)
 
 
@@ -197,6 +279,28 @@ func _unhandled_input(event: InputEvent):
 			_set_selected_kind("either", true)
 		KEY_H:
 			_cycle_hold()
+		KEY_COMMA:
+			_step(-_step_size(event))
+		KEY_PERIOD:
+			_step(_step_size(event))
+		KEY_PAGEUP:
+			_jump_tap(-1)
+		KEY_PAGEDOWN:
+			_jump_tap(1)
+		KEY_HOME:
+			_seek_to(0.0)
+		KEY_END:
+			_seek_to(song.get_length() + _offset())
+		KEY_A:
+			if stage:
+				stage.autoplay = not stage.autoplay
+			_update_ui()
+		KEY_V:
+			if stage:
+				stage.visible = not stage.visible
+		KEY_L:
+			loop_on = not loop_on
+			_update_ui()
 		KEY_BRACKETLEFT:
 			_nudge(-(0.001 if event.shift else NUDGE))
 		KEY_BRACKETRIGHT:
@@ -216,6 +320,44 @@ func _unhandled_input(event: InputEvent):
 				handled = false
 	if handled:
 		get_tree().set_input_as_handled()
+
+
+# ---- moving around --------------------------------------------------------------
+
+func _step_size(event) -> float:
+	if event.control:
+		return 1.0
+	if event.shift:
+		return 0.01
+	return 0.1
+
+
+func _step(delta: float):
+	_seek_to(song_time() + delta)
+
+
+# select and jump to the previous (-1) / next (+1) tap, relative to the playhead
+func _jump_tap(direction: int):
+	if taps.empty():
+		return
+	var now = song_time()
+	var idx = -1
+	if direction < 0:
+		for i in range(taps.size() - 1, -1, -1):
+			if taps[i].t < now - 0.002:
+				idx = i
+				break
+	else:
+		for i in range(taps.size()):
+			if taps[i].t > now + 0.002:
+				idx = i
+				break
+	if idx == -1:
+		return
+	selected_tap_index = idx
+	if timeline:
+		timeline.selected_index = idx
+	_seek_to(taps[idx].t)
 
 
 # ---- editing --------------------------------------------------------------------
@@ -318,6 +460,9 @@ func _changed():
 func _sync_timeline():
 	if timeline:
 		timeline.taps = taps
+	if stage:
+		stage.set_chart(taps)
+	if timeline:
 		timeline.selected_index = selected_tap_index
 
 
@@ -357,13 +502,23 @@ func _update_ui():
 		var sel = taps[selected_tap_index]
 		var what = "feint" if sel.fake else sel.kind
 		sel_info = "\nSelected #%d: %.3fs, %s, %s, hold %.2f" % [selected_tap_index, sel.t, sel.dir, what, sel.hold]
+		if stage and selected_tap_index < stage.entries.size():
+			var en = stage.entries[selected_tap_index]
+			if en.tele < stage.cfg.telegraph - 0.001:
+				sel_info += "   [wind-up squeezed to %.2fs: too close to the previous attack]" % en.tele
+			if en.hold < en.hold_chart - 0.001:
+				sel_info += "   [hold trimmed to %.2fs: not enough room]" % en.hold
 
 	label.text = ("[%s] %02d:%02d.%03d | %d taps (%s)%s\n"
-		+ "[Space] play/pause  [R] restart  [Enter] save  [Scroll] zoom  [Click/Drag] scrub/select\n"
+		+ "[Space] play/pause  [R] restart  [Enter] save  [Click/Drag] scrub/select\n"
 		+ "Arrows record: Shift = parry-only, Ctrl = dodge-only, Alt = feint\n"
-		+ "Selected: [Del] remove  [1-4] either/parry/dodge/feint  [H] hold  [ [ / ] ] nudge  |  [Backspace] undo") % [
+		+ "Selected: [Del] remove  [1-4] either/parry/dodge/feint  [H] hold  [ [ / ] ] nudge  |  [Backspace] undo\n"
+		+ "Move: [, .] step 0.1s (Shift 0.01, Ctrl 1)  [PgUp/PgDn] prev/next tap  [Home/End]  [Wheel] scroll, Ctrl+wheel zoom  [top strip] jump") % [
 		status, mins, secs, ms, taps.size(), counts_text, sel_info
 	]
+	if stage:
+		label.text += "\nPreview: [A] autoplay %s   [V] show/hide   [L] loop around selected %s" % [
+			"on" if stage.autoplay else "off", "on" if loop_on else "off"]
 
 
 # ---- saving / loading ------------------------------------------------------------

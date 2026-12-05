@@ -15,12 +15,18 @@ _global_script_classes=[ {
 "path": "res://chart_loader.gd"
 }, {
 "base": "Reference",
+"class": "FightKit",
+"language": "GDScript",
+"path": "res://fight_kit.gd"
+}, {
+"base": "Reference",
 "class": "GameSettings",
 "language": "GDScript",
 "path": "res://game_settings.gd"
 } ]
 _global_script_class_icons={
 "ChartLoader": "",
+"FightKit": "",
 "GameSettings": ""
 }
 

@@ -16,7 +16,18 @@ signal tap_delete_requested(index)
 
 export var pixels_per_second: float = 240.0
 const MIN_PPS: float = 60.0
-const MAX_PPS: float = 800.0
+const MAX_PPS: float = 2000.0       # ~0.5 ms per pixel: zoom right in to place things precisely
+
+# Mouse wheel: scrolls through the song (Shift = fine). Ctrl + wheel zooms.
+# Set WHEEL_SCROLLS = false to get the old behaviour (wheel zooms).
+const WHEEL_SCROLLS = true
+const WHEEL_STEP = 0.25             # seconds per notch
+const WHEEL_STEP_FINE = 0.02
+
+# Overview strip along the top: the whole song at a glance. Click or drag to jump anywhere.
+const OV_H = 12.0
+var song_length: float = 0.0 setget set_song_length
+var _drag_overview: bool = false
 
 var current_time: float = 0.0 setget set_current_time
 var taps: Array = [] setget set_taps
@@ -49,6 +60,11 @@ func _ready():
 	_font = get_font("font", "Label")
 
 
+func set_song_length(val: float):
+	song_length = val
+	update()
+
+
 func set_current_time(val: float):
 	current_time = max(0.0, val)
 	update()
@@ -67,20 +83,25 @@ func set_selected_index(val: int):
 func _gui_input(event: InputEvent):
 	# Zoom with Mouse Wheel
 	if event is InputEventMouseButton:
-		if event.button_index == BUTTON_WHEEL_UP and event.pressed:
-			pixels_per_second = clamp(pixels_per_second * 1.15, MIN_PPS, MAX_PPS)
-			update()
-			accept_event()
-			return
-		elif event.button_index == BUTTON_WHEEL_DOWN and event.pressed:
-			pixels_per_second = clamp(pixels_per_second * 0.85, MIN_PPS, MAX_PPS)
-			update()
+		if (event.button_index == BUTTON_WHEEL_UP or event.button_index == BUTTON_WHEEL_DOWN) and event.pressed:
+			var up = (event.button_index == BUTTON_WHEEL_UP)
+			if event.control or not WHEEL_SCROLLS:
+				pixels_per_second = clamp(pixels_per_second * (1.15 if up else 0.85), MIN_PPS, MAX_PPS)
+				update()
+			else:
+				var step = WHEEL_STEP_FINE if event.shift else WHEEL_STEP
+				emit_signal("seek_requested", max(0.0, current_time + (-step if up else step)))
 			accept_event()
 			return
 
 		# Left click or Middle click to select marker or scrub
 		if event.button_index == BUTTON_LEFT:
 			if event.pressed:
+				if event.position.y <= OV_H and song_length > 0.0:
+					_drag_overview = true
+					_seek_overview(event.position.x)
+					accept_event()
+					return
 				var clicked_idx = _pick_tap_at_pos(event.position)
 				if clicked_idx != -1:
 					emit_signal("tap_selected", clicked_idx)
@@ -90,6 +111,7 @@ func _gui_input(event: InputEvent):
 					_scrub_to_mouse_x(event.position.x)
 			else:
 				_is_dragging_scrub = false
+				_drag_overview = false
 			accept_event()
 			return
 
@@ -100,10 +122,19 @@ func _gui_input(event: InputEvent):
 			accept_event()
 			return
 
-	elif event is InputEventMouseMotion and _is_dragging_scrub:
-		_scrub_to_mouse_x(event.position.x)
-		accept_event()
-		return
+	elif event is InputEventMouseMotion:
+		if _drag_overview:
+			_seek_overview(event.position.x)
+			accept_event()
+			return
+		if _is_dragging_scrub:
+			_scrub_to_mouse_x(event.position.x)
+			accept_event()
+			return
+
+
+func _seek_overview(mouse_x: float):
+	emit_signal("seek_requested", clamp(mouse_x / rect_size.x, 0.0, 1.0) * song_length)
 
 
 func _scrub_to_mouse_x(mouse_x: float):
@@ -154,7 +185,7 @@ func _draw():
 
 		if _font:
 			var txt = "%02d:%02d" % [s / 60, s % 60]
-			draw_string(_font, Vector2(x + 4, 16), txt, COLOR_TICK_TEXT)
+			draw_string(_font, Vector2(x + 4, OV_H + 14), txt, COLOR_TICK_TEXT)
 
 	# 3. Tap Markers
 	for i in range(taps.size()):
@@ -193,6 +224,25 @@ func _draw():
 
 	# 4. Legend
 	_draw_legend(w, h)
+
+	# 5. Overview strip
+	_draw_overview(w)
+
+
+# The whole song in a thin strip: tap ticks, the part you can currently see, and the playhead.
+func _draw_overview(w: float):
+	draw_rect(Rect2(0, 0, w, OV_H), Color("0b0c0e"))
+	if song_length <= 0.0:
+		return
+	for tap in taps:
+		var x = clamp(tap.t / song_length, 0.0, 1.0) * w
+		draw_line(Vector2(x, 2), Vector2(x, OV_H - 2), DIR_COLORS.get(tap.dir, Color.white), 1.0)
+	var view = (rect_size.x * 0.5) / pixels_per_second
+	var x0 = clamp((current_time - view) / song_length, 0.0, 1.0) * w
+	var x1 = clamp((current_time + view) / song_length, 0.0, 1.0) * w
+	draw_rect(Rect2(x0, 0, max(2.0, x1 - x0), OV_H), Color(1, 1, 1, 0.14))
+	var px = clamp(current_time / song_length, 0.0, 1.0) * w
+	draw_line(Vector2(px, 0), Vector2(px, OV_H), COLOR_SELECTION, 2.0)
 
 
 # One marker. Shapes mirror the in-game markers so the chart reads like the fight does.
