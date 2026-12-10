@@ -10,6 +10,11 @@ config_version=4
 
 _global_script_classes=[ {
 "base": "Reference",
+"class": "AudioCues",
+"language": "GDScript",
+"path": "res://audio_cues.gd"
+}, {
+"base": "Reference",
 "class": "ChartLoader",
 "language": "GDScript",
 "path": "res://chart_loader.gd"
@@ -25,6 +30,7 @@ _global_script_classes=[ {
 "path": "res://game_settings.gd"
 } ]
 _global_script_class_icons={
+"AudioCues": "",
 "ChartLoader": "",
 "FightKit": "",
 "GameSettings": ""

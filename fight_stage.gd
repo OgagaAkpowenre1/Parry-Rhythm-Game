@@ -6,7 +6,8 @@ extends Node2D
 #   setup(rect, enemy_kind, enemy_dir, player_dir)   once, at start
 #   set_chart(taps)                                  whenever the chart changes
 #   show_time(t)                                     every frame
-#   autoplay = true   a perfect player responds: parries what can be parried, dodges the rest
+#   autoplay = true   a perfect player responds: parries what can be parried, dodges the rest,
+#                     and holds the key through every hold note
 #
 # Needs the same sprites as the game (res://enemy/..., res://player/...) and
 # res://silhouette_tint.shader for the ghosts.
@@ -21,8 +22,8 @@ const MELEE_REACH = 210.0
 const SEQ_LEN = 12               # must match fighters.py / battle.gd
 const REC_FRAMES = 4
 const IDLE_FRAMES = 8
-const PLAYER_HOLD = 0.12
-const DODGE_HOLD = 0.2
+const PLAYER_POSE_TIME = 0.12
+const DODGE_POSE_TIME = 0.2
 const PLAYER_REC_TIME = 0.25
 const HIT_TIME = 0.14
 const STAGGER_TIME = 0.18
@@ -46,6 +47,8 @@ var p_tex = {}
 var marker = null
 var marker_key = ""
 var bullet_pool = []             # [{"node", "key"}]
+var beam_pool = []               # [{"node", "outer", "core"}] one per beam on screen
+var spark = null                 # flashes where a held parry blocks the beam / barrage
 var missing = []
 var enemy_home = Vector2(ENEMY_X, GROUND_Y)
 var player_home = Vector2(PLAYER_X, GROUND_Y)
@@ -53,20 +56,7 @@ var player_home = Vector2(PLAYER_X, GROUND_Y)
 
 func setup(rect, enemy_kind, enemy_dir, player_dir):
 	var ranged = (enemy_kind == "ranged")
-	cfg = {
-		"ranged": ranged,
-		"telegraph": 0.5 if ranged else 0.8,   # same defaults as battle.gd
-		"travel": 0.5,
-		"seq_len": SEQ_LEN,
-		"strike_show": 0.2,
-		"fake_retract": 0.3,
-		"tele_min": 0.12,
-		"lunge_dist": 0.0 if ranged else max(0.0, (ENEMY_X - PLAYER_X) - MELEE_REACH),
-		"lunge_start": 0.4,
-		"idle_frames": IDLE_FRAMES,
-		"idle_period": 1.0,
-		"rec_frames": REC_FRAMES,
-	}
+	cfg = FightKit.default_cfg(ranged, 0.0 if ranged else max(0.0, (ENEMY_X - PLAYER_X) - MELEE_REACH))
 
 	# fit the stage into the rect
 	var sc = min(rect.size.x / STAGE_W, rect.size.y / STAGE_H)
@@ -87,6 +77,12 @@ func setup(rect, enemy_kind, enemy_dir, player_dir):
 		m.shader = tint
 		g.material = m
 		ghosts[slot] = g
+
+	spark = Polygon2D.new()
+	spark.color = Color(1, 1, 1, 0.9)
+	spark.z_index = 6
+	spark.visible = false
+	add_child(spark)
 
 	_load_textures(enemy_dir, player_dir)
 	if missing.size() > 0:
@@ -164,7 +160,7 @@ func show_time(t):
 	elif st.pose != "idle":
 		e_key = st.pose
 	elif rx.has("enemy_stagger"):
-		e_key = FightKit.rec_key("hit_" + rx.dir, rx.player_elapsed - HIT_TIME, STAGGER_TIME, cfg)
+		e_key = FightKit.rec_key("hit_" + rx.dir, rx.enemy_elapsed - HIT_TIME, STAGGER_TIME, cfg)
 	enemy.texture = e_tex.get(e_key)
 
 	var lunge = FightKit.lunge_at(entries, t, cfg, st)
@@ -180,6 +176,7 @@ func show_time(t):
 	_update_ghosts(st, t)
 	_update_marker(st)
 	_update_bullets(t)
+	_update_beams(t, rx)
 
 
 # ---- what a perfect player does ---------------------------------------------------------------
@@ -194,22 +191,28 @@ func _reaction(t):
 	if j < 0:
 		return {}
 	var a = entries[j]
+	var length = FightKit.hold_len(a)             # a hold note keeps the player's key down this long
 	var e = t - a.t
-	if e > 0.8 or FightKit.is_fake(a):
+	if e > length + 0.8 or FightKit.is_fake(a):
 		return {}                                  # a perfect player ignores a feint
+	var ee = e - length                            # time since the attack (and its hold) ended
 	var rx = {"dir": a.dir}
 	if FightKit.kind_of(a) == "dodge":
 		rx["player_pose"] = "dodge_" + a.dir
-		rx["player_hold"] = DODGE_HOLD
+		rx["player_hold"] = DODGE_POSE_TIME + length
 	else:                                          # "either" and "parry-only": parry it
 		rx["player_pose"] = "strike_" + a.dir
-		rx["player_hold"] = PLAYER_HOLD
-		rx["knock"] = KNOCKBACK * exp(-12.0 * e)
-		if e < HIT_TIME:
-			rx["enemy_hit"] = true
-		elif e < HIT_TIME + STAGGER_TIME:
-			rx["enemy_stagger"] = true
+		rx["player_hold"] = PLAYER_POSE_TIME + length
+		if ee >= 0.0:
+			rx["knock"] = KNOCKBACK * exp(-12.0 * ee)
+			if ee < HIT_TIME:
+				rx["enemy_hit"] = true
+			elif ee < HIT_TIME + STAGGER_TIME:
+				rx["enemy_stagger"] = true
+		else:
+			rx["blocking"] = true                  # a held parry in progress: sparks fly
 	rx["player_elapsed"] = e
+	rx["enemy_elapsed"] = ee
 	return rx
 
 
@@ -267,8 +270,8 @@ func _update_bullets(t):
 	if cfg.ranged:
 		for i in range(entries.size()):
 			var a = entries[i]
-			if FightKit.is_fake(a):
-				continue
+			if FightKit.is_fake(a) or FightKit.hold_len(a) > 0.0:
+				continue                              # feints fire nothing; holds fire a beam
 			var p = FightKit.bullet_progress(a, t, cfg)
 			if p < 0.0:
 				break                                 # sorted: nothing later has been fired yet
@@ -288,6 +291,72 @@ func _update_bullets(t):
 			used += 1
 	for k in range(used, bullet_pool.size()):
 		bullet_pool[k].node.visible = false
+
+
+# ---- beams (ranged hold notes) and block sparks -----------------------------------------------
+# The beam is a bar between two points on the muzzle -> player line: its head reaches the player
+# at the note's time, its tail at the note's time + hold. So the beam running out IS the cue to
+# let go. A dodged beam flies on past; a blocked one stops at the player and sparks.
+
+func _update_beams(t, rx):
+	var used = 0
+	if cfg.ranged:
+		for i in range(entries.size()):
+			var a = entries[i]
+			if FightKit.hold_len(a) <= 0.0:
+				continue
+			if FightKit.anim_time(a, cfg) > t:
+				break                                 # sorted: nothing later has been fired yet
+			var flies = autoplay and FightKit.kind_of(a) == "dodge"
+			var r = FightKit.beam_range(a, t, cfg, flies)
+			if r.empty():
+				continue
+			while beam_pool.size() <= used:
+				beam_pool.append(_make_beam())
+			var from = enemy_home + muzzle[a.dir]
+			var to = player_home + aim[a.dir]
+			var slot = beam_pool[used]
+			var p0 = from.linear_interpolate(to, r[0])
+			var p1 = from.linear_interpolate(to, r[1])
+			var nrm = (to - from).normalized().tangent()
+			slot.outer.polygon = PoolVector2Array([p0 + nrm * 9.0, p1 + nrm * 9.0, p1 - nrm * 9.0, p0 - nrm * 9.0])
+			slot.outer.color = Color(FightKit.attack_color(a).r, FightKit.attack_color(a).g,
+				FightKit.attack_color(a).b, 0.75)
+			slot.core.polygon = PoolVector2Array([p0 + nrm * 3.0, p1 + nrm * 3.0, p1 - nrm * 3.0, p0 - nrm * 3.0])
+			slot.node.visible = true
+			used += 1
+	for k in range(used, beam_pool.size()):
+		beam_pool[k].node.visible = false
+
+	# sparks where a held parry is blocking (a beam, or the barrage of a melee enemy)
+	if rx.has("blocking"):
+		spark.position = player_home + aim[rx.dir]
+		spark.polygon = _star(14.0 + 7.0 * sin(t * 60.0), 6)
+		spark.visible = true
+	else:
+		spark.visible = false
+
+
+func _make_beam():
+	var n = Node2D.new()
+	n.z_index = 2
+	n.visible = false
+	var outer = Polygon2D.new()
+	var core = Polygon2D.new()
+	core.color = Color(1, 1, 1, 0.9)
+	n.add_child(outer)
+	n.add_child(core)
+	add_child(n)
+	return {"node": n, "outer": outer, "core": core}
+
+
+func _star(radius, points):
+	var pts = PoolVector2Array()
+	for i in range(points * 2):
+		var rr = radius if i % 2 == 0 else radius * 0.4
+		var ang = TAU * i / (points * 2.0)
+		pts.append(Vector2(cos(ang), sin(ang)) * rr)
+	return pts
 
 
 # bullet nodes are pooled; one is rebuilt only when it has to look different

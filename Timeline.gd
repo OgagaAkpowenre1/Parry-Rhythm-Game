@@ -5,13 +5,16 @@ extends Control
 signal seek_requested(time_seconds)
 signal tap_selected(index)
 signal tap_delete_requested(index)
+signal hold_resize_requested(index, length_seconds)   # a hold note's tail node was dragged
 
 # Marker shapes (same shapes as the in-game markers):
 #   either  filled diamond, direction colour
 #   parry   ringed diamond (dark centre)
 #   dodge   red X
 #   feint   hollow diamond (a bluff)
-#   hold    a bar to the LEFT of the marker: the enemy waits that long at the wind-up
+#   delay   a bar to the LEFT of the marker: the enemy waits that long at the wind-up
+#   hold    a bar to the RIGHT with a round tail node: the attack lasts that long and the player
+#           holds the key throughout. DRAG THE TAIL NODE to make it longer or shorter.
 # Lane (vertical position) and colour show the direction: up / side / down.
 
 export var pixels_per_second: float = 240.0
@@ -26,6 +29,7 @@ const WHEEL_STEP_FINE = 0.02
 
 # Overview strip along the top: the whole song at a glance. Click or drag to jump anywhere.
 const OV_H = 12.0
+const MIN_HOLD = 0.25               # shortest hold note you can drag a tail down to
 var song_length: float = 0.0 setget set_song_length
 var _drag_overview: bool = false
 
@@ -54,6 +58,7 @@ const DIR_LANES = {
 
 var _font: Font
 var _is_dragging_scrub: bool = false
+var _drag_tail: int = -1            # index of the hold note whose tail is being dragged
 
 
 func _ready():
@@ -102,6 +107,12 @@ func _gui_input(event: InputEvent):
 					_seek_overview(event.position.x)
 					accept_event()
 					return
+				var tail_idx = _pick_tail_at_pos(event.position)
+				if tail_idx != -1:
+					emit_signal("tap_selected", tail_idx)
+					_drag_tail = tail_idx
+					accept_event()
+					return
 				var clicked_idx = _pick_tap_at_pos(event.position)
 				if clicked_idx != -1:
 					emit_signal("tap_selected", clicked_idx)
@@ -112,6 +123,7 @@ func _gui_input(event: InputEvent):
 			else:
 				_is_dragging_scrub = false
 				_drag_overview = false
+				_drag_tail = -1
 			accept_event()
 			return
 
@@ -123,6 +135,10 @@ func _gui_input(event: InputEvent):
 			return
 
 	elif event is InputEventMouseMotion:
+		if _drag_tail != -1:
+			_resize_tail(event.position.x)
+			accept_event()
+			return
 		if _drag_overview:
 			_seek_overview(event.position.x)
 			accept_event()
@@ -131,6 +147,30 @@ func _gui_input(event: InputEvent):
 			_scrub_to_mouse_x(event.position.x)
 			accept_event()
 			return
+
+
+# the hold note whose tail node is under the mouse, or -1
+func _pick_tail_at_pos(pos: Vector2) -> int:
+	var center_x = rect_size.x * 0.5
+	var h = rect_size.y
+	for i in range(taps.size() - 1, -1, -1):
+		var tap = taps[i]
+		var hold = 0.0 if tap.get("fake", false) else float(tap.get("hold", 0.0))
+		if hold * pixels_per_second < 14.0:
+			continue                                    # the tail would sit on top of the head
+		var tail_x = center_x + (tap.t + hold - current_time) * pixels_per_second
+		var tail_y = h * DIR_LANES.get(tap.dir, 0.5)
+		if pos.distance_to(Vector2(tail_x, tail_y)) <= 10.0:
+			return i
+	return -1
+
+
+# dragging a tail node: the new length is however far the mouse is from the note's start
+func _resize_tail(mouse_x: float):
+	if _drag_tail < 0 or _drag_tail >= taps.size():
+		return
+	var time_at_mouse = current_time + (mouse_x - rect_size.x * 0.5) / pixels_per_second
+	emit_signal("hold_resize_requested", _drag_tail, max(MIN_HOLD, time_at_mouse - taps[_drag_tail].t))
 
 
 func _seek_overview(mouse_x: float):
@@ -191,9 +231,10 @@ func _draw():
 	for i in range(taps.size()):
 		var tap = taps[i]
 		var t = tap.t
-		var hold = float(tap.get("hold", 0.0))
-		# a hold bar extends to the left, so keep markers whose bar is still on screen
-		if t < start_time - 0.5 or t - hold > end_time + 0.5:
+		var delay = float(tap.get("delay", 0.0))
+		var hold = 0.0 if tap.get("fake", false) else float(tap.get("hold", 0.0))
+		# a delay bar extends to the left and a hold bar to the right: keep what is still on screen
+		if t + hold < start_time - 0.5 or t - delay > end_time + 0.5:
 			continue
 
 		var marker_x = center_x + (t - current_time) * pixels_per_second
@@ -209,13 +250,25 @@ func _draw():
 		if is_selected:
 			color = COLOR_SELECTION
 
-		# delayed strike: a bar showing how long the enemy waits before this attack lands
-		if hold > 0.0:
-			var bar_w = hold * pixels_per_second
+		# delayed strike: a bar to the LEFT showing how long the enemy waits before this lands
+		if delay > 0.0:
+			var bar_w = delay * pixels_per_second
 			var bar_color = Color(color.r, color.g, color.b, 0.35)
 			draw_rect(Rect2(marker_x - bar_w, marker_y - 3.0, bar_w, 6.0), bar_color)
 			draw_line(Vector2(marker_x - bar_w, marker_y - 7.0),
 				Vector2(marker_x - bar_w, marker_y + 7.0), bar_color, 2.0)
+
+		# hold note: a bar to the RIGHT ending in a tail node (drag it to change the length)
+		if hold > 0.0:
+			var tail_x = marker_x + hold * pixels_per_second
+			draw_rect(Rect2(marker_x, marker_y - 5.0, tail_x - marker_x, 10.0),
+				Color(color.r, color.g, color.b, 0.5))
+			draw_line(Vector2(marker_x, marker_y - 5.0), Vector2(tail_x, marker_y - 5.0), color, 1.5)
+			draw_line(Vector2(marker_x, marker_y + 5.0), Vector2(tail_x, marker_y + 5.0), color, 1.5)
+			var tail_r = 7.0 if is_selected else 5.5
+			draw_circle(Vector2(tail_x, marker_y), tail_r, color)
+			draw_arc(Vector2(tail_x, marker_y), tail_r, 0.0, TAU, 16,
+				Color.white if is_selected else color.lightened(0.3), 1.5, true)
 
 		var r = 8.0 if is_selected else 6.0
 		_draw_marker(Vector2(marker_x, marker_y), r, kind, fake, color, is_selected)
@@ -268,7 +321,7 @@ func _draw_marker(c: Vector2, r: float, kind: String, fake: bool, color: Color, 
 func _draw_legend(w: float, h: float):
 	if not _font:
 		return
-	var names = ["either", "parry", "dodge", "feint", "hold"]
+	var names = ["either", "parry", "dodge", "feint", "delay", "hold"]
 	var step = 74.0
 	var x0 = w - step * names.size() - 8.0
 	var y = h - 14.0
@@ -285,8 +338,11 @@ func _draw_legend(w: float, h: float):
 				_draw_marker(c, 5.0, "dodge", false, COLOR_DODGE, false)
 			"feint":
 				_draw_marker(c, 5.0, "either", true, col, false)
-			"hold":
+			"delay":
 				draw_rect(Rect2(c.x - 9.0, c.y - 2.0, 14.0, 4.0), Color(col.r, col.g, col.b, 0.5))
+			"hold":
+				draw_rect(Rect2(c.x - 9.0, c.y - 3.0, 14.0, 6.0), Color(col.r, col.g, col.b, 0.5))
+				draw_circle(Vector2(c.x + 5.0, c.y), 4.0, col)
 		draw_string(_font, Vector2(c.x + 12.0, c.y + 4.0), names[i], COLOR_TICK_TEXT)
 
 

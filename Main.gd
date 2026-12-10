@@ -24,10 +24,25 @@ extends Node2D
 # Rhythm variety (set per attack in the chart):
 #   doubles : two attacks close together. The second wind-up is squeezed into the gap, and a
 #             ghost of the follow-up appears during the first so the combo can be read.
-#   "hold"  : seconds the enemy waits, trembling, at the wind-up before snapping through.
+#   "delay" : seconds the enemy waits, trembling, at the wind-up before snapping through.
 #             The ghost stays faint and steady while it waits, so it doesn't give away the beat.
 #   "fake"  : a feint. It winds up like a real attack, then pulls back. Its ghost FLICKERS.
 #             Pressing parry/dodge on a feint gets you hit ("FEINT!").
+#
+# AUDIO CUES: the whole chart is baked into one audio track (audio_cues.gd) that plays in sync with
+# the song, so you can hear what is coming: two lead-in ticks, then the contact sound. Pitch =
+# direction (up high, down low), sound = kind (wooden tick / metallic ping / airy whoosh), a wobble
+# = feint, a sustained tone = hold note, a rattle = the enemy waiting (delay). Delays do NOT fool
+# the ear: the ticks always count down to the real contact moment. F5 turns them on / off.
+#
+# HOLD NOTES ("hold" = how many seconds the attack lasts)
+#   Ranged enemy : fires a BEAM for that long. Its head reaches you at "t", its tail at t + hold.
+#   Melee enemy  : keeps up a BARRAGE of strikes for that long, all in one direction.
+#   You press the answer at "t" as usual, then KEEP THE KEY DOWN until the beam runs out / the
+#   barrage ends (the bar above your head drains). Hold the matching direction key to block,
+#   or the dodge key to evade (parry-only / dodge-only attacks still need their own answer).
+#   Let go early and you take it (DROPPED!); holding through the end counts as success.
+#   Blocking a hold drains the enemy's rhythm in proportion to its length.
 #
 # Chart timing: each attack's "t" is the moment of CONTACT, i.e. when the bullet arrives
 # at the player (ranged) or the blow lands (melee). Existing charts work unchanged.
@@ -64,15 +79,15 @@ const STAGGER_TIME = 0.18
 const PLAYER_FLINCH = 0.25
 
 # ---- dodge ------------------------------------------------------------------
-const DODGE_ACTION = "ui_dodge"  # Space / Enter by default. Add a custom input action later.
+const DODGE_ACTION = "ui_accept"  # Space / Enter by default. Add a custom input action later.
 const DODGE_WINDOW = 0.12         # +/- seconds around "t" for a successful dodge
 const DODGE_LOCKOUT = 0.5         # a mistimed dodge locks the key out this long (stops mashing)
 
 # ---- player animation -------------------------------------------------------
 # The pose appears INSTANTLY on input (no lag), is held briefly, then eases back to idle
 # through recovery frames.
-const PLAYER_HOLD = 0.12         # strike / hit pose hold
-const DODGE_HOLD = 0.2           # dodge pose hold
+const PLAYER_POSE_TIME = 0.12         # strike / hit pose hold
+const DODGE_POSE_TIME = 0.2           # dodge pose hold
 const PLAYER_REC_TIME = 0.25     # time spent easing back to idle
 const REC_FRAMES = 4             # MUST match fighters.py --recover-frames (default 4)
 const IDLE_FRAMES = 8            # MUST match fighters.py --idle-frames (default 8)
@@ -93,7 +108,7 @@ const NEXT_GHOST_ALPHA = 0.4
 const TELE_MIN = 0.12            # shortest wind-up when attacks are packed tightly (doubles)
 const COMBO_GAP = 0.6            # an attack this close behind another is previewed by a ghost
 const FOLLOW_GHOST_ALPHA = 0.4
-const HOLD_GHOST_ALPHA = 0.25    # delayed strikes: faint, steady ghost while the enemy waits
+const DELAY_GHOST_ALPHA = 0.25    # delayed strikes: faint, steady ghost while the enemy waits
 const FAKE_RETRACT = 0.3         # how long a feint takes to pull back
 const FLICKER_HZ = 14.0          # a feint's ghost flickers: its rhythm is wavering
 
@@ -106,6 +121,17 @@ const REGAIN_ON_HIT = 0.5        # a mistake gives the enemy back this many parr
 const ENEMY_MIN_ALPHA = 0.45     # the enemy fades toward this as its rhythm runs out
 const RESULT_DELAY = 1.6         # seconds between the break and the results screen
 const SHOW_RHYTHM_METER = true
+
+# ---- audio cues ------------------------------------------------------------------------
+const CUE_VOLUME_DB = 6.0         # relative to the song; F5 toggles them
+
+# ---- hold notes ------------------------------------------------------------------------
+const HOLD_END_WINDOW = 0.15       # letting go this close to the end counts as holding all the way
+const HOLD_WEIGHT_PER_SEC = 0.75   # a blocked hold drains this much extra rhythm per second
+const HOLD_BAR_LEAD = 1.0          # the hold bar appears this long before the note
+const HOLD_BAR_PX_PER_SEC = 140.0
+const HOLD_BAR_H = 12.0
+const FLURRY_HZ = 7.0              # melee: strikes per second during a hold
 
 # ---- timing diagnostics -----------------------------------------------------
 const SHOW_HIT_METER = true             # F3 toggles it while playing
@@ -143,7 +169,7 @@ const MARKER_OFFSET = Vector2(-20, -320)   # kind marker above the enemy's head
 var attacks = []
 var anim_i = 0           # which attack the enemy is currently animating
 var input_i = 0          # which attack the player is currently being judged on
-var fired = false        # has the bullet for attacks[anim_i] been spawned?
+var next_fire = 0         # the next attack whose firing moment has not come yet
 var ranged = true
 var telegraph = TELEGRAPH
 var e_tex = {}
@@ -176,12 +202,20 @@ var rhythm_meter = null
 var broken = false
 var ended = false
 var result_at = 0.0
-var stats = {"parries": 0, "dodges": 0, "hits": 0, "feints": 0}
+var stats = {"parries": 0, "dodges": 0, "holds": 0, "hits": 0, "feints": 0}
 var timing_sum = 0.0             # signed, ms (+ = late)
 var timing_abs = 0.0
 var timing_n = 0
 var marker_key = ""
 var dodge_locked_until = 0.0
+var cue_player = null            # plays the baked cue track alongside the song
+var cues_on = true
+var holding = null               # a hold note in progress: {"idx", "mode", "dir", "end", "credited"}
+var hold_outcome = {}            # attack index -> "parry" | "dodge" | "hit": how a hold was answered
+var beam_pool = []               # [{"node", "outer", "core"}]
+var spark = null                 # flashes where a held block is taking the beam / barrage
+var hold_bar_bg = null
+var hold_bar_fill = null
 
 onready var music = $Music
 onready var enemy = $Enemy
@@ -254,14 +288,20 @@ func _ready():
 		"idle_frames": IDLE_FRAMES,
 		"idle_period": IDLE_PERIOD,
 		"rec_frames": REC_FRAMES,
+		"flurry_hz": FLURRY_HZ,
+		"ghost_max": GHOST_MAX_ALPHA,
+		"delay_ghost": DELAY_GHOST_ALPHA,
+		"follow_ghost": FOLLOW_GHOST_ALPHA,
+		"next_ghost": NEXT_GHOST_ALPHA,
+		"combo_gap": COMBO_GAP,
 	}
 	_prepare_attacks()
 
 	# the enemy's rhythm: enough for BREAK_RATIO of the attacks that can be parried
-	var parryable = 0
+	var parryable = 0.0
 	for a in attacks:
 		if not is_fake(a) and kind_of(a) != "dodge":
-			parryable += 1
+			parryable += parry_weight(a)          # a hold note is worth more than a single parry
 	rhythm_total = max(1.0, parryable * BREAK_RATIO)
 	rhythm_left = rhythm_total
 	if SHOW_RHYTHM_METER:
@@ -270,6 +310,31 @@ func _ready():
 		rhythm_meter.z_index = 10
 		add_child(rhythm_meter)
 	music.connect("finished", self, "_on_song_finished")
+
+	# audio cues: baked into ONE track, so they are sample-accurate against the song. Always baked,
+	# so F5 can switch them on later even if they started off.
+	cues_on = GameSettings.get_cues()
+	if music.stream != null:
+		cue_player = AudioStreamPlayer.new()
+		cue_player.stream = AudioCues.new().bake(attacks, cfg, music.stream.get_length())
+		cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+		add_child(cue_player)
+
+	# block sparks and the hold bar (drawn in code)
+	spark = Polygon2D.new()
+	spark.color = Color(1, 1, 1, 0.9)
+	spark.z_index = 6
+	spark.visible = false
+	add_child(spark)
+	hold_bar_bg = Polygon2D.new()
+	hold_bar_bg.color = Color(0, 0, 0, 0.55)
+	hold_bar_bg.z_index = 8
+	hold_bar_bg.visible = false
+	add_child(hold_bar_bg)
+	hold_bar_fill = Polygon2D.new()
+	hold_bar_fill.z_index = 9
+	hold_bar_fill.visible = false
+	add_child(hold_bar_fill)
 
 	# enemy poses
 	for pose in ["idle", "stagger"]:
@@ -352,7 +417,7 @@ func is_fake(a):
 
 # Works out how each attack's animation is laid out in time:
 #   tele : length of the wind-up (normally TELEGRAPH, squeezed when attacks are packed tightly)
-#   hold : extra seconds the enemy waits at the wind-up keyframe before striking (delayed strike)
+#   delay : extra seconds the enemy waits at the wind-up keyframe before striking (delayed strike)
 #   show : how long the strike (or a feint's pull-back) stays up, capped so quick follow-ups fit
 func _prepare_attacks():
 	attacks = FightKit.prepare(attacks, cfg)
@@ -377,57 +442,41 @@ func _process(delta):
 				on_miss(input_i, t)
 			input_i += 1
 
-	# 2. enemy animation, driven by its own pointer so it can already be winding up
-	#    for the next attack while the last bullet is still in the air
-	var phase = "idle"
-	var pose = "idle"
-	var ff = 0.0          # position in the wind-up sequence, in frames (0 .. SEQ_LEN)
-	var cur = null
-	if anim_i < attacks.size():
-		cur = attacks[anim_i]
-		var ta = anim_time(cur)
-		if t >= ta + cur.show:
-			anim_i += 1
-			fired = false
-			cur = null
-		elif t >= ta:
-			if is_fake(cur):
-				phase = "fakeout"                      # play the wind-up backwards: it was a bluff
-				ff = (SEQ_LEN - 1) * (1.0 - (t - ta) / cur.show)
-				pose = "seq_%s_%02d" % [cur.dir, _frame_index(ff)]
-			else:
-				phase = "strike"
-				ff = SEQ_LEN
-				pose = FightKit.strike_pose(cur, t, cfg)
-				if not fired:
-					fired = true
-					if ranged:
-						spawn_bullet(anim_i)
-		elif t > ta - cur.tele - cur.hold:
-			phase = "tele"
-			ff = _frame_float(t, ta, cur)
-			pose = "seq_%s_%02d" % [cur.dir, _frame_index(ff)]
+	# 2. a hold note the player is in the middle of: is the key still down?
+	_update_holding(t)
 
-	# 3. enemy position: lunge in (melee), tremble while holding, knockback after a parry
+	# 3. ranged enemies fire a bullet at their firing moment (hold notes use a beam instead)
+	while next_fire < attacks.size() and t >= anim_time(attacks[next_fire]):
+		var shot = attacks[next_fire]
+		if ranged and not is_fake(shot) and FightKit.hold_len(shot) <= 0.0:
+			spawn_bullet(next_fire)
+		next_fire += 1
+
+	# 4. what the enemy is doing: the same shared function the editor preview uses
+	var st = FightKit.state_at(attacks, t, cfg)
+	var phase = st.phase
+	var pose = st.pose
+	var ff = st.ff
+	var cur = null
+	if st.i >= 0:
+		cur = attacks[st.i]
+		anim_i = st.i
+
+	# 5. enemy position: lunge in (melee), tremble, knockback after a parry
 	var target = 0.0
 	if phase == "tele" or phase == "fakeout":
 		target = lunge_curve(ff / SEQ_LEN)
-	elif phase == "strike":
+	elif phase == "strike" or phase == "channel":
 		target = lunge_dist
 	if target >= lunge:
 		lunge = target
 	else:
 		lunge = lerp(lunge, target, min(1.0, LUNGE_RETURN * delta))
 	knock = lerp(knock, 0.0, min(1.0, KNOCK_RETURN * delta))
-
-	var shake = Vector2.ZERO
-	if phase == "tele" and cur.hold > 0.0:
-		var ht = _hold_times(cur, anim_time(cur))
-		if t >= ht[0] and t < ht[1]:
-			shake = Vector2(sin(t * 95.0) * 2.5, cos(t * 83.0) * 1.5)
+	var shake = FightKit.shake_at(attacks, st, t, cfg)
 	enemy.position = Vector2(enemy_home.x - lunge + knock, enemy_home.y) + shake
 
-	# 4. enemy texture: forced hit pose > telegraph/strike > stagger > idle
+	# 6. enemy texture: forced hit pose > telegraph / strike / hold > stagger > idle
 	if t < hit_until:
 		enemy.texture = e_tex["hit_" + hit_dir]
 	elif pose != "idle":
@@ -439,7 +488,7 @@ func _process(delta):
 	else:
 		enemy.texture = e_tex[FightKit.idle_key(t, cfg)]
 
-	# 5. player texture
+	# 7. player texture
 	_update_player(t)
 
 	# the enemy fades as its rhythm runs out; once it breaks, the music fades and results follow
@@ -449,25 +498,28 @@ func _process(delta):
 		if t > result_at:
 			_show_results()
 
-	_update_ghosts(t, phase, ff, cur)
+	_update_ghosts(t, st)
 	_update_marker(phase)
 	_update_bullets(t)
+	_update_beams(t)
+	_update_sparks(t)
+	_update_hold_bar(t)
 
 
 # ---- wind-up timeline ---------------------------------------------------------
 # The maths for this lives in fight_kit.gd, shared with the editor preview (fight_stage.gd).
 # The functions below just hand over to it.
 # The wind-up is SEQ_LEN frames at an equal time step. Frame 8 of 12 is the wind-up keyframe.
-# A delayed strike plays frames 0-8, WAITS there for "hold" seconds, then plays the last
-# frames at the normal speed. With hold = 0 this is the same uniform mapping as before.
+# A delayed strike plays frames 0-8, WAITS there for "delay" seconds, then plays the last
+# frames at the normal speed. With delay = 0 this is the same uniform mapping as before.
 
-func _hold_idx():
-	return FightKit.hold_idx(cfg)
+func _delay_idx():
+	return FightKit.delay_idx(cfg)
 
 
-# [when the hold starts, when it ends]
-func _hold_times(a, ta):
-	return FightKit.hold_times(a, ta, cfg)
+# [when the delay starts, when it ends]
+func _delay_times(a, ta):
+	return FightKit.delay_times(a, ta, cfg)
 
 
 # position in the sequence, in frames, at song time t
@@ -494,60 +546,23 @@ func _flicker(t, a):
 	return 1.0
 
 
-func _update_ghosts(t, phase, ff, a):
+func _update_ghosts(t, st):
 	ghost.visible = false
 	follow_ghost.visible = false
 	for g in next_ghosts:
 		g.visible = false
-	if phase != "tele" and phase != "strike":
-		return
-	var rest = Vector2(enemy_home.x - lunge_dist, enemy_home.y)
-
-	# combo preview: an attack right behind this one gets its own ghost, so doubles can be read
-	if anim_i + 1 < attacks.size():
-		var nx = attacks[anim_i + 1]
-		if nx.t - a.t <= COMBO_GAP:
-			var cc = attack_color(nx)
-			cc.a = FOLLOW_GHOST_ALPHA * _flicker(t, nx)
-			_show_ghost(follow_ghost, e_tex["ghost_" + nx.dir], cc, rest)
-
-	if phase != "tele":
-		return
-	var ta = anim_time(a)
-	var idx = _frame_index(ff)
-	var p = ff / SEQ_LEN
-
-	# contact ghost: where the hit will land. Normally it brightens toward contact; during a
-	# hold it stays faint and steady, because a rising ghost would give away the timing.
-	var in_hold = false
-	var alpha = GHOST_MAX_ALPHA * p * p
-	if a.hold > 0.0:
-		var ht = _hold_times(a, ta)
-		if t < ht[0]:
-			alpha = HOLD_GHOST_ALPHA * (ff / float(_hold_idx()))
-		elif t < ht[1]:
-			in_hold = true
-			alpha = HOLD_GHOST_ALPHA
+	for spec in FightKit.ghost_specs(attacks, st, t, cfg, NEXT_GHOSTS, GHOST_STRIDE):
+		var g = null
+		if spec.slot == "contact":
+			g = ghost
+		elif spec.slot == "follow":
+			g = follow_ghost
 		else:
-			var q = (t - ht[1]) / (ta - ht[1])
-			alpha = lerp(HOLD_GHOST_ALPHA, GHOST_MAX_ALPHA, q * q)
-	var base = attack_color(a)
-	var c = base
-	c.a = alpha * _flicker(t, a)
-	_show_ghost(ghost, e_tex["ghost_" + a.dir], c, rest)
-
-	# upcoming-frame ghosts (hidden during a hold: they would reveal when the strike comes)
-	if in_hold:
-		return
-	for k in range(NEXT_GHOSTS):
-		var fi = idx + (k + 1) * GHOST_STRIDE
-		if fi >= SEQ_LEN:
-			break
-		var fc = base
-		fc.a = NEXT_GHOST_ALPHA / float(k + 1)
-		var fp = float(fi) / SEQ_LEN
-		_show_ghost(next_ghosts[k], e_tex["seq_%s_%02d" % [a.dir, fi]], fc,
-			Vector2(enemy_home.x - lunge_curve(fp), enemy_home.y))
+			var k = int(spec.slot.substr(4))          # "next0", "next1", ...
+			if k < next_ghosts.size():
+				g = next_ghosts[k]
+		if g != null:
+			_show_ghost(g, e_tex[spec.tex], spec.color, Vector2(enemy_home.x - spec.lunge, enemy_home.y))
 
 
 func _show_ghost(g, texture, color, pos):
@@ -571,27 +586,7 @@ func attack_color(a):
 
 
 func make_marker(a):
-	var kind = kind_of(a)
-	if kind == "either":
-		return null
-	var node = Node2D.new()
-	var col = attack_color(a)
-	if kind == "parry":
-		var outer = Polygon2D.new()      # ringed diamond
-		outer.polygon = PoolVector2Array([Vector2(0, -15), Vector2(13, 0), Vector2(0, 15), Vector2(-13, 0)])
-		outer.color = col
-		node.add_child(outer)
-		var inner = Polygon2D.new()
-		inner.polygon = PoolVector2Array([Vector2(0, -7), Vector2(6, 0), Vector2(0, 7), Vector2(-6, 0)])
-		inner.color = Color(0.05, 0.05, 0.08)
-		node.add_child(inner)
-	else:                                # dodge: an X
-		for ang in [45.0, -45.0]:
-			var bar = Polygon2D.new()
-			bar.polygon = _bar(ang, 15.0, 3.5)
-			bar.color = col
-			node.add_child(bar)
-	return node
+	return FightKit.make_marker(a)
 
 
 func _bar(angle_deg, half_len, half_w):
@@ -605,7 +600,7 @@ func _bar(angle_deg, half_len, half_w):
 
 # the marker over the enemy's head while it winds up and strikes (bullets carry their own)
 func _update_marker(phase):
-	if phase == "tele" or phase == "strike" or phase == "fakeout":
+	if phase == "tele" or phase == "strike" or phase == "fakeout" or phase == "channel":
 		var a = attacks[anim_i]
 		var key = "%s_%s" % [kind_of(a), a.dir]
 		if key != marker_key:
@@ -748,6 +743,11 @@ func _unhandled_input(event):
 			meter.visible = not meter.visible
 		elif event.scancode == KEY_F4:
 			get_tree().change_scene(CALIBRATION_SCENE)
+		elif event.scancode == KEY_F5 and cue_player:
+			cues_on = not cues_on
+			cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+			GameSettings.set_cues(cues_on)
+			show_msg("CUES ON" if cues_on else "CUES OFF")
 	if event.is_action_pressed(DODGE_ACTION) and not event.is_echo():
 		try_dodge()
 		return
@@ -770,6 +770,8 @@ func try_parry(dir):
 				on_miss(idx, t, "FEINT!")            # it was a bluff: you fell for it
 			elif kind_of(j) == "dodge":
 				on_miss(idx, t, "CAN'T PARRY!")      # dodge-only: parrying it fails
+			elif FightKit.hold_len(j) > 0.0:
+				start_hold(idx, "parry")             # a hold note: now keep the key down
 			else:
 				on_parry_success(idx)
 			return
@@ -781,7 +783,7 @@ func try_parry(dir):
 		else:
 			show_msg("LATE")
 	# The swing still happens, so the input visibly registers even when it fails.
-	set_player("strike_" + dir, PLAYER_HOLD * 0.8, t)
+	set_player("strike_" + dir, PLAYER_POSE_TIME * 0.8, t)
 	play_sfx("whiff")
 
 
@@ -794,11 +796,11 @@ func on_parry_success(idx):
 	hit_dir = dir
 	hit_until = t + HIT_TIME
 	stagger_until = hit_until + STAGGER_TIME
-	set_player("strike_" + dir, PLAYER_HOLD, t)
+	set_player("strike_" + dir, PLAYER_POSE_TIME, t)
 	knock = KNOCKBACK
 	stats.parries += 1
 	_log_timing(t - attacks[idx].t)
-	_change_rhythm(-1.0)           # a parry takes one unit of the enemy's rhythm
+	_change_rhythm(-parry_weight(attacks[idx]))   # a parry takes a unit of the enemy's rhythm
 
 
 # One button, any direction. The pose played is chosen from the incoming attack.
@@ -819,6 +821,8 @@ func try_dodge():
 				on_miss(idx, t, "FEINT!")
 			elif kind_of(j) == "parry":
 				on_miss(idx, t, "CAN'T DODGE!")      # parry-only: dodging it fails
+			elif FightKit.hold_len(j) > 0.0:
+				start_hold(idx, "dodge")             # a hold note: stay evaded until it ends
 			else:
 				on_dodge_success(idx)
 			return
@@ -826,7 +830,7 @@ func try_dodge():
 	show_msg("WHIFF")
 	play_sfx("whiff")
 	dodge_locked_until = t + DODGE_LOCKOUT
-	set_player("dodge_" + dir, DODGE_HOLD, t)
+	set_player("dodge_" + dir, DODGE_POSE_TIME, t)
 
 
 # Unlike a parry, a dodge doesn't hurt the enemy: no stagger, the bullet flies on past.
@@ -839,22 +843,26 @@ func on_dodge_success(idx):
 	for b in bullets:
 		if b.idx == idx:
 			b.dodged = true
-	set_player("dodge_" + attacks[idx].dir, DODGE_HOLD, t)
+	set_player("dodge_" + attacks[idx].dir, DODGE_POSE_TIME, t)
 
 
 func on_miss(idx, t, msg = "MISS"):
 	stats.hits += 1
+	if FightKit.hold_len(attacks[idx]) > 0.0:
+		hold_outcome[idx] = "hit"
 	if msg == "FEINT!":
 		stats.feints += 1
 	_change_rhythm(REGAIN_ON_HIT)  # a mistake lets the enemy recover
 	show_msg(msg)
 	play_sfx("hit")
 	_remove_bullet_for(idx)
-	set_player("hit_" + attacks[idx].dir, PLAYER_HOLD + 0.05, t)
+	set_player("hit_" + attacks[idx].dir, PLAYER_POSE_TIME + 0.05, t)
 
 
 func _on_Timer_timeout():
 	music.play()
+	if cue_player:
+		cue_player.play()                       # same frame as the song, so they stay in step
 	show_msg("GO!", 1.0)
 
 
@@ -874,6 +882,9 @@ func _change_rhythm(units):
 func _break_rhythm():
 	broken = true
 	attacks.resize(input_i)                  # cancel every attack that hasn't happened yet
+	holding = null
+	if cue_player:
+		cue_player.stop()                       # its remaining cues are for cancelled attacks
 	for b in bullets.duplicate():
 		_remove_bullet(b)
 	var t = song_time()
@@ -917,8 +928,8 @@ func _show_results():
 			_signed(timing_sum / timing_n), int(round(timing_abs / timing_n))]
 
 	var lbl = Label.new()
-	lbl.text = "%s\n\nParries %d    Dodges %d    Hit %d (feints %d)\nEnemy rhythm left: %d%%\n%s\n\nPress ENTER to play again" % [
-		title, stats.parries, stats.dodges, stats.hits, stats.feints, left, timing]
+	lbl.text = "%s\n\nParries %d    Dodges %d    Holds %d    Hit %d (feints %d)\nEnemy rhythm left: %d%%\n%s\n\nPress ENTER to play again" % [
+		title, stats.parries, stats.dodges, stats.holds, stats.hits, stats.feints, left, timing]
 	lbl.align = Label.ALIGN_CENTER
 	lbl.autowrap = true
 	lbl.rect_scale = Vector2(2, 2)           # the default font is small
@@ -926,3 +937,188 @@ func _show_results():
 	lbl.rect_position = Vector2(0, size.y * 0.25)
 	lbl.add_color_override("font_color", Color("ffd23f") if broken else Color(1, 1, 1))
 	layer.add_child(lbl)
+
+
+# ---- hold notes ---------------------------------------------------------------------
+# The press at "t" starts the hold (judged like any other press). From then on the key must STAY
+# down until the attack ends: let go early and the rest of it lands (DROPPED!). Holding through
+# the last HOLD_END_WINDOW counts as success; you can let go any time after that.
+
+# how much of the enemy's rhythm a parry of this attack is worth
+func parry_weight(a):
+	return 1.0 + FightKit.hold_len(a) * HOLD_WEIGHT_PER_SEC
+
+
+func _action_for(dir):
+	for action in keys:
+		if keys[action] == dir:
+			return action
+	return ""
+
+
+func _is_held(h):
+	if h.mode == "dodge":
+		return Input.is_action_pressed(DODGE_ACTION)
+	return Input.is_action_pressed(_action_for(h.dir))
+
+
+func start_hold(idx, mode):
+	var a = attacks[idx]
+	var t = song_time()
+	holding = {"idx": idx, "mode": mode, "dir": a.dir,
+		"end": a.t + FightKit.hold_len(a), "credited": false}
+	hold_outcome[idx] = mode
+	_log_timing(t - a.t)
+	show_msg("HOLD...", FightKit.hold_len(a))
+	play_sfx("parry" if mode == "parry" else "dodge")
+
+
+func _update_holding(t):
+	if holding == null:
+		return
+	var h = holding
+	var still = _is_held(h)
+	var pose = ("dodge_" if h.mode == "dodge" else "strike_") + h.dir
+	if t < h.end - HOLD_END_WINDOW:
+		if not still:
+			_drop_hold(t)                       # let go too early
+			return
+		set_player(pose, 0.2, t)                # keep the pose up while the key stays down
+		return
+	if not h.credited:
+		h.credited = true
+		_complete_hold(h, t)
+		if holding == null:
+			return                              # completing it broke the enemy's rhythm
+	if still and t <= h.end + HOLD_END_WINDOW:
+		set_player(pose, 0.2, t)
+	else:
+		holding = null                          # released: the pose now relaxes back to idle
+
+
+func _complete_hold(h, t):
+	var a = attacks[h.idx]
+	stats.holds += 1
+	show_msg("HELD!")
+	if h.mode == "parry":
+		stats.parries += 1
+		play_sfx("parry")
+		hit_dir = a.dir
+		hit_until = t + HIT_TIME
+		stagger_until = hit_until + STAGGER_TIME
+		knock = KNOCKBACK
+		_change_rhythm(-parry_weight(a))        # a long hold takes a lot of the enemy's rhythm
+	else:
+		stats.dodges += 1
+		play_sfx("dodge")
+
+
+func _drop_hold(t):
+	var h = holding
+	holding = null
+	hold_outcome[h.idx] = "hit"
+	on_miss(h.idx, t, "DROPPED!")
+
+
+# The beam: a bar between two points on the muzzle -> player line. Its head reaches you at the
+# note's time and its tail at the note's time + hold, so the beam running out IS the cue to let
+# go. A blocked beam stops at you and sparks; a dodged one flies on past.
+func _update_beams(t):
+	var used = 0
+	if ranged:
+		for i in range(attacks.size()):
+			var a = attacks[i]
+			if FightKit.hold_len(a) <= 0.0:
+				continue
+			if anim_time(a) > t:
+				break                           # sorted: nothing later has been fired yet
+			var flies = (hold_outcome.get(i, "") == "dodge")
+			var r = FightKit.beam_range(a, t, cfg, flies)
+			if r.empty():
+				continue
+			while beam_pool.size() <= used:
+				beam_pool.append(_make_beam())
+			var from = enemy_home + muzzle[a.dir]
+			var to = player.position + aim[a.dir]
+			var slot = beam_pool[used]
+			var p0 = from.linear_interpolate(to, r[0])
+			var p1 = from.linear_interpolate(to, r[1])
+			var nrm = (to - from).normalized().tangent()
+			var col = attack_color(a)
+			col.a = 0.75
+			slot.outer.color = col
+			slot.outer.polygon = PoolVector2Array([p0 + nrm * 9.0, p1 + nrm * 9.0, p1 - nrm * 9.0, p0 - nrm * 9.0])
+			slot.core.polygon = PoolVector2Array([p0 + nrm * 3.0, p1 + nrm * 3.0, p1 - nrm * 3.0, p0 - nrm * 3.0])
+			slot.node.visible = true
+			used += 1
+	for k in range(used, beam_pool.size()):
+		beam_pool[k].node.visible = false
+
+
+func _make_beam():
+	var n = Node2D.new()
+	n.z_index = 2
+	n.visible = false
+	var outer = Polygon2D.new()
+	var core = Polygon2D.new()
+	core.color = Color(1, 1, 1, 0.9)
+	n.add_child(outer)
+	n.add_child(core)
+	add_child(n)
+	return {"node": n, "outer": outer, "core": core}
+
+
+func _star(radius, points):
+	var pts = PoolVector2Array()
+	for i in range(points * 2):
+		var rr = radius if i % 2 == 0 else radius * 0.4
+		var ang = TAU * i / (points * 2.0)
+		pts.append(Vector2(cos(ang), sin(ang)) * rr)
+	return pts
+
+
+# sparks at the player while a held block is taking the beam / barrage
+func _update_sparks(t):
+	if holding != null and holding.mode == "parry":
+		var a = attacks[holding.idx]
+		if t >= a.t - 0.05:
+			spark.position = player.position + aim[a.dir]
+			spark.polygon = _star(14.0 + 7.0 * sin(t * 60.0), 6)
+			spark.visible = true
+			return
+	spark.visible = false
+
+
+# The bar above the player's head: how long the hold is and how much is left. It appears just
+# before the note, dim; once you are holding, it is bright and drains. Let go when it is empty.
+func _update_hold_bar(t):
+	var a = null
+	var progress = 0.0
+	var armed = false
+	if holding != null:
+		a = attacks[holding.idx]
+		progress = clamp((t - a.t) / FightKit.hold_len(a), 0.0, 1.0)
+		armed = true
+	elif input_i < attacks.size() and FightKit.hold_len(attacks[input_i]) > 0.0 \
+			and t > attacks[input_i].t - HOLD_BAR_LEAD:
+		a = attacks[input_i]
+	if a == null:
+		hold_bar_bg.visible = false
+		hold_bar_fill.visible = false
+		return
+	var width = clamp(FightKit.hold_len(a) * HOLD_BAR_PX_PER_SEC, 40.0, 420.0)
+	var x0 = player.position.x - width * 0.5
+	var y0 = player.position.y - 360.0
+	hold_bar_bg.polygon = PoolVector2Array([Vector2(x0 - 3, y0 - 3), Vector2(x0 + width + 3, y0 - 3),
+		Vector2(x0 + width + 3, y0 + HOLD_BAR_H + 3), Vector2(x0 - 3, y0 + HOLD_BAR_H + 3)])
+	hold_bar_bg.visible = true
+	var col = attack_color(a)
+	col.a = 1.0 if armed else 0.35
+	hold_bar_fill.color = col
+	var w = width * (1.0 - progress)
+	if w < 1.0:
+		hold_bar_fill.visible = false
+		return
+	hold_bar_fill.polygon = PoolVector2Array([Vector2(x0, y0), Vector2(x0 + w, y0),
+		Vector2(x0 + w, y0 + HOLD_BAR_H), Vector2(x0, y0 + HOLD_BAR_H)])
+	hold_bar_fill.visible = true

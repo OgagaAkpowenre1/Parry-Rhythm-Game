@@ -3,6 +3,7 @@ class_name GameSettings
 #   GameSettings.get_offset()      seconds to add to the song clock; 0.0 if never calibrated
 #   GameSettings.set_offset(0.045) save it
 #   GameSettings.has_calibrated()
+#   GameSettings.get_cues() / set_cues(true)   audio cue sounds on or off (default on)
 # Find the file with Project > Open User Data Folder.
 
 const PATH = "user://settings.cfg"
@@ -26,4 +27,18 @@ static func set_offset(seconds):
 	var cfg = ConfigFile.new()
 	cfg.load(PATH)          # keep any other saved settings; a missing file is fine
 	cfg.set_value("timing", "offset", seconds)
+	cfg.save(PATH)
+
+
+static func get_cues():
+	var cfg = ConfigFile.new()
+	if cfg.load(PATH) != OK:
+		return true
+	return bool(cfg.get_value("audio", "cues", true))
+
+
+static func set_cues(on):
+	var cfg = ConfigFile.new()
+	cfg.load(PATH)
+	cfg.set_value("audio", "cues", on)
 	cfg.save(PATH)
