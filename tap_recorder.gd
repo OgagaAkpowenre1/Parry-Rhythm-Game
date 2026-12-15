@@ -68,9 +68,9 @@ export(AudioStream) var tick_sound      # optional click when a tap is recorded
 
 # live fight preview (needs fight_kit.gd, fight_stage.gd and silhouette_tint.shader)
 export var preview_enabled = true
-export var enemy_kind = "ranged"                      # "ranged" (bullets) or "melee" (lunges)
-export var enemy_dir = "res://enemy/gunman_"          # same sprite folders as the game
-export var player_dir = "res://player/swordsman_"
+# the characters' data packages (character.json), the same ones the game uses
+export(String, FILE, "*.json") var enemy_pack_path = "res://characters/gunman/character.json"
+export(String, FILE, "*.json") var player_pack_path = "res://characters/swordsman/character.json"
 export var preview_pos = Vector2(0, 100)              # top-left of the preview area, in pixels
 export var preview_size = Vector2(0, 0)               # (0, 0) = full width, down to half the screen
 
@@ -100,6 +100,8 @@ var backed_up: bool = false
 var counts_text: String = ""
 var tick = null
 var stage = null
+var enemy_pack = null          # CharacterPack: the enemy's moves (the preview and the cues use it)
+var player_pack = null
 var cue_player = null
 var cue_baker = null           # keeps the synthesized sounds between rebuilds, so rebuilding is fast
 var cues_on = true
@@ -150,14 +152,23 @@ func _ready():
 	if load_existing:
 		_load()
 
-	if preview_enabled:
+	enemy_pack = CharacterPack.new()
+	player_pack = CharacterPack.new()
+	if not enemy_pack.load_from(enemy_pack_path):
+		push_error("Enemy character: " + enemy_pack.error)
+		enemy_pack = null
+	if not player_pack.load_from(player_pack_path):
+		push_error("Player character: " + player_pack.error)
+		player_pack = null
+
+	if preview_enabled and enemy_pack != null and player_pack != null:
 		var vs = get_viewport().size
 		var area = preview_size
 		if area.x <= 0.0 or area.y <= 0.0:
 			area = Vector2(vs.x - preview_pos.x, max(150.0, vs.y * 0.5 - preview_pos.y))
 		stage = load("res://fight_stage.gd").new()
 		add_child(stage)
-		stage.setup(Rect2(preview_pos, area), enemy_kind, enemy_dir, player_dir)
+		stage.setup(Rect2(preview_pos, area), enemy_pack, player_pack)
 
 	cues_on = GameSettings.get_cues()
 	cue_baker = AudioCues.new()
@@ -392,14 +403,14 @@ func _unhandled_input(event: InputEvent):
 
 # ---- audio: the song and its cue track always start and stop together ---------------------
 
-# Builds the cue track from the chart as it is now. Needs the laid-out chart (FightKit.prepare),
+# Builds the cue track from the chart as it is now. Needs the laid-out chart (MoveKit.prepare),
 # which the preview stage already keeps; without a preview it is laid out here.
 func _rebake_cues():
 	cue_dirty = false
-	if cue_player == null or song == null:
+	if cue_player == null or song == null or enemy_pack == null:
 		return
-	var cfg = stage.cfg if stage else FightKit.default_cfg(enemy_kind == "ranged", 0.0)
-	var entries = stage.entries if stage else FightKit.prepare(taps, cfg)
+	var cfg = stage.cfg if stage else MoveKit.default_cfg(enemy_pack, 0.0)
+	var entries = stage.entries if stage else MoveKit.prepare(taps, enemy_pack, cfg)
 	cue_player.stream = cue_baker.bake(entries, cfg, song.get_length())
 
 

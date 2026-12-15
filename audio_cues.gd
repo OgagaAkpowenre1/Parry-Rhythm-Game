@@ -8,7 +8,7 @@ extends Reference
 #   player.stream = baker.bake(entries, cfg, song_length)
 #   player.play(position)                             # same position as the music, same frame
 #
-# `entries` is the chart AFTER FightKit.prepare (it needs the laid-out delays). Cue times are
+# `entries` is the chart AFTER MoveKit.prepare (it needs the laid-out delays). Cue times are
 # chart times, which are positions on the music's own timeline (the same axis calibration.gd
 # measured), so your saved calibration offset already applies. Nothing needs shifting.
 #
@@ -66,7 +66,7 @@ func bake(entries, cfg, song_length):
 		else:
 			_add(events, a.t, _voice(d, kind, fake, "contact"))
 		if a.get("delay", 0.0) > 0.0:
-			var dt = FightKit.delay_times(a, FightKit.anim_time(a, cfg), cfg)
+			var dt = MoveKit.delay_window(a, cfg)
 			_add(events, dt[0], _rattle(a.delay))
 
 	events.sort_custom(self, "_by_time")

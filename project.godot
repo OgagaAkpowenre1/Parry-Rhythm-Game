@@ -15,6 +15,11 @@ _global_script_classes=[ {
 "path": "res://audio_cues.gd"
 }, {
 "base": "Reference",
+"class": "CharacterPack",
+"language": "GDScript",
+"path": "res://character_pack.gd"
+}, {
+"base": "Reference",
 "class": "ChartLoader",
 "language": "GDScript",
 "path": "res://chart_loader.gd"
@@ -28,12 +33,31 @@ _global_script_classes=[ {
 "class": "GameSettings",
 "language": "GDScript",
 "path": "res://game_settings.gd"
+}, {
+"base": "Reference",
+"class": "MoveKit",
+"language": "GDScript",
+"path": "res://move_kit.gd"
+}, {
+"base": "Reference",
+"class": "MugenBuilder",
+"language": "GDScript",
+"path": "res://mugen_builder.gd"
+}, {
+"base": "Reference",
+"class": "MugenSource",
+"language": "GDScript",
+"path": "res://mugen_source.gd"
 } ]
 _global_script_class_icons={
 "AudioCues": "",
+"CharacterPack": "",
 "ChartLoader": "",
 "FightKit": "",
-"GameSettings": ""
+"GameSettings": "",
+"MoveKit": "",
+"MugenBuilder": "",
+"MugenSource": ""
 }
 
 [application]

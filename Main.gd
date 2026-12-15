@@ -47,21 +47,20 @@ extends Node2D
 # Chart timing: each attack's "t" is the moment of CONTACT, i.e. when the bullet arrives
 # at the player (ranged) or the blow lands (melee). Existing charts work unchanged.
 
-# ---- enemy type -------------------------------------------------------------
-# "ranged": fires a bullet that flies for BULLET_TRAVEL seconds and lands at "t"
-# "melee" : lunges toward the player during the telegraph and strikes at "t"
-# For melee, also set ENEMY_DIR to a melee fighter, e.g. "res://enemy/swordsman_"
-const ENEMY_KIND = "ranged"
-const ENEMY_DIR = "res://gunman/gunman_"
-const PLAYER_DIR = "res://player/swordsman_"
+# ---- characters ---------------------------------------------------------------
+# Each fighter is a DATA PACKAGE: a character.json plus its frames, made by fighters.py (or by an
+# importer for other sources). The package says whether the fighter is ranged (fires bullets and
+# beams at you) or melee (lunges in), how long its wind-up should be readable for, and describes
+# every move as frames with durations. The scheduler (move_kit.gd) plays those moves on the beat.
+# Copy a generated fighter's folder (character.json + poses/) into the project, for example
+# res://characters/gunman/ . Frames of your own characters can be PNGs.
+const ENEMY_PACK = "res://characters/gunman/character.json"
+const PLAYER_PACK = "res://characters/swordsman/character.json"
 
 # ---- timing -----------------------------------------------------------------
 const WINDOW = 0.12            # +/- seconds around "t" for a successful parry
-const TELEGRAPH = 0.8          # melee: wind-up sequence length, ending at contact
-const TELEGRAPH_RANGED = 0.5   # ranged: wind-up ends when the gun fires (bullet adds more lead)
+const TELEGRAPH_OVERRIDE = 0.0 # seconds the wind-up should be readable for; 0 = the character's own
 const BULLET_TRAVEL = 0.5      # seconds the bullet flies; total warning = telegraph + travel
-const STRIKE_SHOW = 0.2        # how long the strike pose stays up
-const SEQ_LEN = 12             # frames per telegraph. MUST match what fighters.py prints
 
 # ---- layout -----------------------------------------------------------------
 const PLAYER_X = 0.35          # fractions of screen width / height
@@ -89,9 +88,8 @@ const DODGE_LOCKOUT = 0.5         # a mistimed dodge locks the key out this long
 const PLAYER_POSE_TIME = 0.12         # strike / hit pose hold
 const DODGE_POSE_TIME = 0.2           # dodge pose hold
 const PLAYER_REC_TIME = 0.25     # time spent easing back to idle
-const REC_FRAMES = 4             # MUST match fighters.py --recover-frames (default 4)
-const IDLE_FRAMES = 8            # MUST match fighters.py --idle-frames (default 8)
-const IDLE_PERIOD = 1.0          # seconds per breathing cycle; set to a beat length to bob in time
+# seconds per breathing cycle; 0 = the character's own. Set it to a beat length to bob in time
+const IDLE_PERIOD = 0.0
 
 # ---- feedback ---------------------------------------------------------------
 const MSG_TIME = 0.6             # how long label messages stay up (seconds)
@@ -101,7 +99,6 @@ const SFX_PITCH_VARIATION = 0.06  # +/- random pitch so repeats don't sound iden
 # ---- ghosts -----------------------------------------------------------------
 const GHOST_MAX_ALPHA = 0.8
 const NEXT_GHOSTS = 2
-const GHOST_STRIDE = 2
 const NEXT_GHOST_ALPHA = 0.4
 
 # ---- rhythm variety -----------------------------------------------------------
@@ -123,7 +120,7 @@ const RESULT_DELAY = 1.6         # seconds between the break and the results scr
 const SHOW_RHYTHM_METER = true
 
 # ---- audio cues ------------------------------------------------------------------------
-const CUE_VOLUME_DB = 6.0         # relative to the song; F5 toggles them
+const CUE_VOLUME_DB = -6.0         # relative to the song; F5 toggles them
 
 # ---- hold notes ------------------------------------------------------------------------
 const HOLD_END_WINDOW = 0.15       # letting go this close to the end counts as holding all the way
@@ -131,14 +128,13 @@ const HOLD_WEIGHT_PER_SEC = 0.75   # a blocked hold drains this much extra rhyth
 const HOLD_BAR_LEAD = 1.0          # the hold bar appears this long before the note
 const HOLD_BAR_PX_PER_SEC = 140.0
 const HOLD_BAR_H = 12.0
-const FLURRY_HZ = 7.0              # melee: strikes per second during a hold
 
 # ---- timing diagnostics -----------------------------------------------------
 const SHOW_HIT_METER = true             # F3 toggles it while playing
 const ATTEMPT_RADIUS = 0.35             # presses this close to an attack count as attempts at it
 const CALIBRATION_SCENE = "res://calibration.tscn"   # F4 opens it
 
-const MAP_DIR = "res://songs/ml/"
+const MAP_DIR = "res://songs/test/"
 const MAP_FILE = "map.osu"
 const MIN_GAP = 0.9            # try 0.5 for denser charts
 const START_AFTER = 1.5
@@ -171,7 +167,10 @@ var anim_i = 0           # which attack the enemy is currently animating
 var input_i = 0          # which attack the player is currently being judged on
 var next_fire = 0         # the next attack whose firing moment has not come yet
 var ranged = true
-var telegraph = TELEGRAPH
+var telegraph = 0.8
+var enemy_pack = null            # CharacterPack of the enemy
+var player_pack = null
+var p_cfg = {}                   # the player's idle / recovery settings (from its pack)
 var e_tex = {}
 var p_tex = {}
 var keys = {"ui_up": "up", "ui_down": "down", "ui_right": "side"}
@@ -228,15 +227,33 @@ onready var timer = $Timer
 func _ready():
 	var size = get_viewport_rect().size
 	offset = GameSettings.get_offset()
-	ranged = (ENEMY_KIND == "ranged")
-	telegraph = TELEGRAPH_RANGED if ranged else TELEGRAPH
 
-	# anchor sprites at their feet (generator: hip x = 200, ground y = 420, width 560)
+	# the two fighters, loaded from their packages
+	enemy_pack = CharacterPack.new()
+	player_pack = CharacterPack.new()
+	if not enemy_pack.load_from(ENEMY_PACK):
+		push_error("Enemy character: " + enemy_pack.error)
+		set_process(false)
+		return
+	if not player_pack.load_from(PLAYER_PACK):
+		push_error("Player character: " + player_pack.error)
+		set_process(false)
+		return
+	e_tex = enemy_pack.textures
+	p_tex = player_pack.textures
+	ranged = (enemy_pack.style == "ranged")
+	telegraph = TELEGRAPH_OVERRIDE if TELEGRAPH_OVERRIDE > 0.0 else enemy_pack.telegraph
+	if not enemy_pack.muzzle.empty():
+		muzzle = enemy_pack.muzzle
+	p_cfg = {"idle_frames": player_pack.idle_frames, "idle_period": player_pack.idle_period,
+		"rec_frames": player_pack.rec_frames}
+
+	# anchor sprites at their feet (each package says where its feet are inside its frames)
 	enemy.centered = false
 	player.centered = false
 	ghost.centered = false
-	player.offset = Vector2(-200, -420)   # generated facing right
-	enemy.offset = Vector2(-360, -420)    # generated with --facing left (560 - 200)
+	player.offset = player_pack.sprite_offset()
+	enemy.offset = enemy_pack.sprite_offset()
 	ghost.offset = enemy.offset
 	player.position = Vector2(size.x * PLAYER_X, size.y * GROUND_Y)
 	enemy.position = Vector2(size.x * ENEMY_X, size.y * GROUND_Y)
@@ -275,26 +292,20 @@ func _ready():
 	music.stream = load(MAP_DIR + chart.audio)
 	# or, from the tap recorder:
 	# attacks = ChartLoader.load_json("user://chart.json")
-	cfg = {
-		"ranged": ranged,
-		"telegraph": telegraph,
-		"travel": BULLET_TRAVEL,
-		"seq_len": SEQ_LEN,
-		"strike_show": STRIKE_SHOW,
-		"fake_retract": FAKE_RETRACT,
-		"tele_min": TELE_MIN,
-		"lunge_dist": lunge_dist,
-		"lunge_start": LUNGE_START,
-		"idle_frames": IDLE_FRAMES,
-		"idle_period": IDLE_PERIOD,
-		"rec_frames": REC_FRAMES,
-		"flurry_hz": FLURRY_HZ,
-		"ghost_max": GHOST_MAX_ALPHA,
-		"delay_ghost": DELAY_GHOST_ALPHA,
-		"follow_ghost": FOLLOW_GHOST_ALPHA,
-		"next_ghost": NEXT_GHOST_ALPHA,
-		"combo_gap": COMBO_GAP,
-	}
+	cfg = MoveKit.default_cfg(enemy_pack, lunge_dist)
+	cfg["telegraph"] = telegraph
+	cfg["travel"] = BULLET_TRAVEL
+	cfg["tele_min"] = TELE_MIN
+	cfg["fake_retract"] = FAKE_RETRACT
+	cfg["lunge_start"] = LUNGE_START
+	if IDLE_PERIOD > 0.0:
+		cfg["idle_period"] = IDLE_PERIOD
+		p_cfg["idle_period"] = IDLE_PERIOD
+	cfg["ghost_max"] = GHOST_MAX_ALPHA
+	cfg["delay_ghost"] = DELAY_GHOST_ALPHA
+	cfg["follow_ghost"] = FOLLOW_GHOST_ALPHA
+	cfg["next_ghost"] = NEXT_GHOST_ALPHA
+	cfg["combo_gap"] = COMBO_GAP
 	_prepare_attacks()
 
 	# the enemy's rhythm: enough for BREAK_RATIO of the attacks that can be parried
@@ -335,40 +346,6 @@ func _ready():
 	hold_bar_fill.z_index = 9
 	hold_bar_fill.visible = false
 	add_child(hold_bar_fill)
-
-	# enemy poses
-	for pose in ["idle", "stagger"]:
-		e_tex[pose] = load(ENEMY_DIR + pose + ".svg")
-	for d in DIRS:
-		for kind in ["strike_", "strike_dodge_", "hit_", "ghost_"]:
-			e_tex[kind + d] = load(ENEMY_DIR + kind + d + ".svg")
-		for i in range(SEQ_LEN):
-			var key = "seq_%s_%02d" % [d, i]
-			e_tex[key] = load(ENEMY_DIR + key + ".svg")
-
-	# enemy idle loop and recoveries (strike follow-through, hit -> idle)
-	for i in range(IDLE_FRAMES):
-		var ik = "idle_%02d" % i
-		e_tex[ik] = load(ENEMY_DIR + ik + ".svg")
-	for d in DIRS:
-		for kind in ["strike_", "hit_"]:
-			for i in range(REC_FRAMES):
-				var rk = "rec_%s%s_%d" % [kind, d, i]
-				e_tex[rk] = load(ENEMY_DIR + rk + ".svg")
-
-	# player poses
-	p_tex["idle"] = load(PLAYER_DIR + "idle.svg")
-	for i in range(IDLE_FRAMES):
-		var pik = "idle_%02d" % i
-		p_tex[pik] = load(PLAYER_DIR + pik + ".svg")
-	for d in DIRS:
-		p_tex["strike_" + d] = load(PLAYER_DIR + "strike_" + d + ".svg")
-		p_tex["hit_" + d] = load(PLAYER_DIR + "hit_" + d + ".svg")
-		p_tex["dodge_" + d] = load(PLAYER_DIR + "dodge_" + d + ".svg")
-		for kind in ["strike_", "hit_", "dodge_"]:
-			for i in range(REC_FRAMES):
-				var key = "rec_%s%s_%d" % [kind, d, i]
-				p_tex[key] = load(PLAYER_DIR + key + ".svg")
 
 	# sound effects (put the .wav files in res://sfx/)
 	for n in ["parry", "whiff", "dodge", "hit"]:
@@ -420,7 +397,7 @@ func is_fake(a):
 #   delay : extra seconds the enemy waits at the wind-up keyframe before striking (delayed strike)
 #   show : how long the strike (or a feint's pull-back) stays up, capped so quick follow-ups fit
 func _prepare_attacks():
-	attacks = FightKit.prepare(attacks, cfg)
+	attacks = MoveKit.prepare(attacks, enemy_pack, cfg)
 
 
 func _process(delta):
@@ -453,9 +430,8 @@ func _process(delta):
 		next_fire += 1
 
 	# 4. what the enemy is doing: the same shared function the editor preview uses
-	var st = FightKit.state_at(attacks, t, cfg)
+	var st = MoveKit.state_at(attacks, t, cfg)
 	var phase = st.phase
-	var pose = st.pose
 	var ff = st.ff
 	var cur = null
 	if st.i >= 0:
@@ -465,7 +441,7 @@ func _process(delta):
 	# 5. enemy position: lunge in (melee), tremble, knockback after a parry
 	var target = 0.0
 	if phase == "tele" or phase == "fakeout":
-		target = lunge_curve(ff / SEQ_LEN)
+		target = MoveKit.lunge_curve(st.p, cfg)
 	elif phase == "strike" or phase == "channel":
 		target = lunge_dist
 	if target >= lunge:
@@ -473,14 +449,14 @@ func _process(delta):
 	else:
 		lunge = lerp(lunge, target, min(1.0, LUNGE_RETURN * delta))
 	knock = lerp(knock, 0.0, min(1.0, KNOCK_RETURN * delta))
-	var shake = FightKit.shake_at(attacks, st, t, cfg)
+	var shake = MoveKit.shake_at(attacks, st, t, cfg)
 	enemy.position = Vector2(enemy_home.x - lunge + knock, enemy_home.y) + shake
 
 	# 6. enemy texture: forced hit pose > telegraph / strike / hold > stagger > idle
 	if t < hit_until:
 		enemy.texture = e_tex["hit_" + hit_dir]
-	elif pose != "idle":
-		enemy.texture = e_tex[pose]
+	elif phase != "idle":
+		enemy.texture = e_tex[st.frame]
 	elif broken:
 		enemy.texture = e_tex["stagger"]            # a broken enemy stays slumped
 	elif t < stagger_until:
@@ -507,34 +483,8 @@ func _process(delta):
 
 
 # ---- wind-up timeline ---------------------------------------------------------
-# The maths for this lives in fight_kit.gd, shared with the editor preview (fight_stage.gd).
-# The functions below just hand over to it.
-# The wind-up is SEQ_LEN frames at an equal time step. Frame 8 of 12 is the wind-up keyframe.
-# A delayed strike plays frames 0-8, WAITS there for "delay" seconds, then plays the last
-# frames at the normal speed. With delay = 0 this is the same uniform mapping as before.
-
-func _delay_idx():
-	return FightKit.delay_idx(cfg)
-
-
-# [when the delay starts, when it ends]
-func _delay_times(a, ta):
-	return FightKit.delay_times(a, ta, cfg)
-
-
-# position in the sequence, in frames, at song time t
-func _frame_float(t, ta, a):
-	return FightKit.frame_float(t, ta, a, cfg)
-
-
-# 0 .. SEQ_LEN-1
-func _frame_index(ff):
-	return FightKit.frame_index(ff, cfg)
-
-
-# how far the melee enemy has lunged at sequence progress p (0-1; eases in toward contact)
-func lunge_curve(p):
-	return FightKit.lunge_curve(p, cfg)
+# (the wind-up, hold, contact and recovery scheduling all live in move_kit.gd, shared with the
+# editor preview)
 
 
 # ---- ghosts -----------------------------------------------------------------
@@ -551,7 +501,7 @@ func _update_ghosts(t, st):
 	follow_ghost.visible = false
 	for g in next_ghosts:
 		g.visible = false
-	for spec in FightKit.ghost_specs(attacks, st, t, cfg, NEXT_GHOSTS, GHOST_STRIDE):
+	for spec in MoveKit.ghost_specs(attacks, st, t, cfg, NEXT_GHOSTS):
 		var g = null
 		if spec.slot == "contact":
 			g = ghost
@@ -700,14 +650,14 @@ func set_player(pose, hold, t):
 func _update_player(t):
 	var e = t - player_start
 	if player_pose == "idle" or e < 0.0:
-		player.texture = p_tex[FightKit.idle_key(t + 0.4, cfg)]
+		player.texture = p_tex[FightKit.idle_key(t + 0.4, p_cfg)]
 	elif e < player_hold:
 		player.texture = p_tex[player_pose]
 	elif e < player_hold + PLAYER_REC_TIME:
-		var idx = int(clamp(int((e - player_hold) / PLAYER_REC_TIME * REC_FRAMES), 0, REC_FRAMES - 1))
+		var idx = int(clamp(int((e - player_hold) / PLAYER_REC_TIME * p_cfg.rec_frames), 0, p_cfg.rec_frames - 1))
 		player.texture = p_tex["rec_%s_%d" % [player_pose, idx]]
 	else:
-		player.texture = p_tex[FightKit.idle_key(t + 0.4, cfg)]
+		player.texture = p_tex[FightKit.idle_key(t + 0.4, p_cfg)]
 
 
 # ---- feedback -----------------------------------------------------------------

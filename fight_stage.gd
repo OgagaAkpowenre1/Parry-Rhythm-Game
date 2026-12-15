@@ -3,14 +3,14 @@ extends Node2D
 # It has no memory of previous frames, so it works while playing, paused or scrubbing.
 # Used by tap_recorder.gd as the live preview; it can also be reused in other tools.
 #
-#   setup(rect, enemy_kind, enemy_dir, player_dir)   once, at start
+#   setup(rect, enemy_pack, player_pack)             once, at start (two loaded CharacterPacks)
 #   set_chart(taps)                                  whenever the chart changes
 #   show_time(t)                                     every frame
 #   autoplay = true   a perfect player responds: parries what can be parried, dodges the rest,
 #                     and holds the key through every hold note
 #
-# Needs the same sprites as the game (res://enemy/..., res://player/...) and
-# res://silhouette_tint.shader for the ghosts.
+# Frames come from the characters' packages (character.json), so any character works; it also
+# needs res://silhouette_tint.shader for the ghosts.
 
 const STAGE_W = 1000.0           # stage units; setup() scales it to fit the rect you give it
 const STAGE_H = 520.0
@@ -19,9 +19,6 @@ const PLAYER_X = 350.0
 const ENEMY_X = 650.0
 const MELEE_REACH = 210.0
 
-const SEQ_LEN = 12               # must match fighters.py / battle.gd
-const REC_FRAMES = 4
-const IDLE_FRAMES = 8
 const PLAYER_POSE_TIME = 0.12
 const DODGE_POSE_TIME = 0.2
 const PLAYER_REC_TIME = 0.25
@@ -37,7 +34,9 @@ var aim = {"up": Vector2(0, -260), "side": Vector2(0, -190), "down": Vector2(0, 
 
 var autoplay = true
 var cfg = {}
-var entries = []                 # the chart laid out by FightKit.prepare (a copy; the chart is untouched)
+var entries = []                 # the chart laid out by MoveKit.prepare (a copy; the chart is untouched)
+var pack = null                  # the enemy's CharacterPack
+var p_cfg = {}                   # the player's idle / recovery settings (from its pack)
 
 var enemy
 var player
@@ -49,14 +48,20 @@ var marker_key = ""
 var bullet_pool = []             # [{"node", "key"}]
 var beam_pool = []               # [{"node", "outer", "core"}] one per beam on screen
 var spark = null                 # flashes where a held parry blocks the beam / barrage
-var missing = []
 var enemy_home = Vector2(ENEMY_X, GROUND_Y)
 var player_home = Vector2(PLAYER_X, GROUND_Y)
 
 
-func setup(rect, enemy_kind, enemy_dir, player_dir):
-	var ranged = (enemy_kind == "ranged")
-	cfg = FightKit.default_cfg(ranged, 0.0 if ranged else max(0.0, (ENEMY_X - PLAYER_X) - MELEE_REACH))
+func setup(rect, enemy_pack, player_pack):
+	pack = enemy_pack
+	var ranged = (enemy_pack.style == "ranged")
+	cfg = MoveKit.default_cfg(enemy_pack, 0.0 if ranged else max(0.0, (ENEMY_X - PLAYER_X) - MELEE_REACH))
+	p_cfg = {"idle_frames": player_pack.idle_frames, "idle_period": player_pack.idle_period,
+		"rec_frames": player_pack.rec_frames}
+	e_tex = enemy_pack.textures
+	p_tex = player_pack.textures
+	if not enemy_pack.muzzle.empty():
+		muzzle = enemy_pack.muzzle
 
 	# fit the stage into the rect
 	var sc = min(rect.size.x / STAGE_W, rect.size.y / STAGE_H)
@@ -64,13 +69,13 @@ func setup(rect, enemy_kind, enemy_dir, player_dir):
 	position = rect.position + (rect.size - Vector2(STAGE_W, STAGE_H) * sc) * 0.5
 	z_index = -10                                # behind the editor's UI
 
-	# sprites, anchored at the feet like in the game (enemy generated facing left)
-	enemy = _make_sprite(Vector2(-360, -420), enemy_home)
-	player = _make_sprite(Vector2(-200, -420), player_home)
+	# sprites, anchored at the feet (each pack says where its feet are inside its frames)
+	enemy = _make_sprite(enemy_pack.sprite_offset(), enemy_home)
+	player = _make_sprite(player_pack.sprite_offset(), player_home)
 	player.z_index = 1
 	var tint = load("res://silhouette_tint.shader")
 	for slot in ["contact", "follow", "next0", "next1"]:
-		var g = _make_sprite(Vector2(-360, -420), enemy_home)
+		var g = _make_sprite(enemy_pack.sprite_offset(), enemy_home)
 		g.z_index = -1
 		g.visible = false
 		var m = ShaderMaterial.new()
@@ -83,10 +88,6 @@ func setup(rect, enemy_kind, enemy_dir, player_dir):
 	spark.z_index = 6
 	spark.visible = false
 	add_child(spark)
-
-	_load_textures(enemy_dir, player_dir)
-	if missing.size() > 0:
-		push_warning("fight_stage: %d sprite(s) not found, first: %s" % [missing.size(), missing[0]])
 	update()
 
 
@@ -99,45 +100,11 @@ func _make_sprite(offset, pos):
 	return s
 
 
-func _tex(dir_prefix, key):
-	var path = dir_prefix + key + ".svg"
-	if ResourceLoader.exists(path):
-		return load(path)
-	missing.append(path)
-	return null
-
-
-func _load_textures(enemy_dir, player_dir):
-	for k in ["idle", "stagger"]:
-		e_tex[k] = _tex(enemy_dir, k)
-	for i in range(IDLE_FRAMES):
-		var ik = "idle_%02d" % i
-		e_tex[ik] = _tex(enemy_dir, ik)
-		p_tex[ik] = _tex(player_dir, ik)
-	for d in DIRS:
-		for kind in ["strike_", "strike_dodge_", "hit_", "ghost_"]:
-			e_tex[kind + d] = _tex(enemy_dir, kind + d)
-		for kind in ["strike_", "hit_"]:
-			for i in range(REC_FRAMES):
-				var rk = "rec_%s%s_%d" % [kind, d, i]
-				e_tex[rk] = _tex(enemy_dir, rk)
-		for i in range(SEQ_LEN):
-			var key = "seq_%s_%02d" % [d, i]
-			e_tex[key] = _tex(enemy_dir, key)
-	p_tex["idle"] = _tex(player_dir, "idle")
-	for d in DIRS:
-		for kind in ["strike_", "hit_", "dodge_"]:
-			p_tex[kind + d] = _tex(player_dir, kind + d)
-			for i in range(REC_FRAMES):
-				var key = "rec_%s%s_%d" % [kind, d, i]
-				p_tex[key] = _tex(player_dir, key)
-
-
 # the chart changed: lay the attacks out again
 func set_chart(taps):
 	if cfg.empty():
 		return
-	entries = FightKit.prepare(taps, cfg)
+	entries = MoveKit.prepare(taps, pack, cfg)
 
 
 func _draw():
@@ -150,28 +117,28 @@ func _draw():
 func show_time(t):
 	if enemy == null:
 		return
-	var st = FightKit.state_at(entries, t, cfg)
+	var st = MoveKit.state_at(entries, t, cfg)
 	var rx = _reaction(t) if autoplay else {}
 
 	# enemy pose: forced hit reaction > wind-up / strike > stagger > idle
 	var e_key = FightKit.idle_key(t, cfg)
 	if rx.has("enemy_hit"):
 		e_key = "hit_" + rx.dir
-	elif st.pose != "idle":
-		e_key = st.pose
+	elif st.phase != "idle":
+		e_key = st.frame
 	elif rx.has("enemy_stagger"):
 		e_key = FightKit.rec_key("hit_" + rx.dir, rx.enemy_elapsed - HIT_TIME, STAGGER_TIME, cfg)
 	enemy.texture = e_tex.get(e_key)
 
-	var lunge = FightKit.lunge_at(entries, t, cfg, st)
+	var lunge = MoveKit.lunge_at(entries, t, cfg, st)
 	var knock = rx.get("knock", 0.0)
-	enemy.position = enemy_home + Vector2(-lunge + knock, 0) + FightKit.shake_at(entries, st, t, cfg)
+	enemy.position = enemy_home + Vector2(-lunge + knock, 0) + MoveKit.shake_at(entries, st, t, cfg)
 
 	# player
 	if rx.has("player_pose"):
 		player.texture = _player_tex(rx.player_pose, rx.player_elapsed, rx.player_hold, t)
 	else:
-		player.texture = p_tex.get(FightKit.idle_key(t + 0.4, cfg))
+		player.texture = p_tex.get(FightKit.idle_key(t + 0.4, p_cfg))
 
 	_update_ghosts(st, t)
 	_update_marker(st)
@@ -221,9 +188,10 @@ func _player_tex(pose, e, hold, t):
 	if e < hold:
 		return p_tex.get(pose)
 	elif e < hold + PLAYER_REC_TIME:
-		var idx = int(clamp(int((e - hold) / PLAYER_REC_TIME * REC_FRAMES), 0, REC_FRAMES - 1))
+		var rf = p_cfg.rec_frames
+		var idx = int(clamp(int((e - hold) / PLAYER_REC_TIME * rf), 0, rf - 1))
 		return p_tex.get("rec_%s_%d" % [pose, idx])
-	return p_tex.get(FightKit.idle_key(t + 0.4, cfg))
+	return p_tex.get(FightKit.idle_key(t + 0.4, p_cfg))
 
 
 # ---- ghosts / marker / bullets ------------------------------------------------------------------
@@ -231,7 +199,7 @@ func _player_tex(pose, e, hold, t):
 func _update_ghosts(st, t):
 	for slot in ghosts:
 		ghosts[slot].visible = false
-	for spec in FightKit.ghost_specs(entries, st, t, cfg):
+	for spec in MoveKit.ghost_specs(entries, st, t, cfg):
 		if not ghosts.has(spec.slot):
 			continue
 		var g = ghosts[spec.slot]
