@@ -15,6 +15,46 @@ _global_script_classes=[ {
 "path": "res://audio_cues.gd"
 }, {
 "base": "Reference",
+"class": "BattleActors",
+"language": "GDScript",
+"path": "res://battle_actors.gd"
+}, {
+"base": "CanvasLayer",
+"class": "BattleHud",
+"language": "GDScript",
+"path": "res://battle_hud.gd"
+}, {
+"base": "Reference",
+"class": "BattleJudge",
+"language": "GDScript",
+"path": "res://battle_judge.gd"
+}, {
+"base": "Node",
+"class": "BattlePause",
+"language": "GDScript",
+"path": "res://battle_pause.gd"
+}, {
+"base": "Reference",
+"class": "BattleProjectiles",
+"language": "GDScript",
+"path": "res://battle_projectiles.gd"
+}, {
+"base": "Reference",
+"class": "BattleResults",
+"language": "GDScript",
+"path": "res://battle_results.gd"
+}, {
+"base": "Reference",
+"class": "BattleScore",
+"language": "GDScript",
+"path": "res://battle_score.gd"
+}, {
+"base": "Reference",
+"class": "CameraKit",
+"language": "GDScript",
+"path": "res://camera_kit.gd"
+}, {
+"base": "Reference",
 "class": "CharacterPack",
 "language": "GDScript",
 "path": "res://character_pack.gd"
@@ -25,9 +65,24 @@ _global_script_classes=[ {
 "path": "res://chart_loader.gd"
 }, {
 "base": "Reference",
+"class": "ChoreoKit",
+"language": "GDScript",
+"path": "res://choreo_kit.gd"
+}, {
+"base": "Reference",
+"class": "ComboKit",
+"language": "GDScript",
+"path": "res://combo_kit.gd"
+}, {
+"base": "Reference",
 "class": "FightKit",
 "language": "GDScript",
 "path": "res://fight_kit.gd"
+}, {
+"base": "WindowDialog",
+"class": "FightPreview",
+"language": "GDScript",
+"path": "res://fight_preview.gd"
 }, {
 "base": "Reference",
 "class": "GameSettings",
@@ -35,9 +90,24 @@ _global_script_classes=[ {
 "path": "res://game_settings.gd"
 }, {
 "base": "Reference",
+"class": "GapKit",
+"language": "GDScript",
+"path": "res://gap_kit.gd"
+}, {
+"base": "Reference",
+"class": "GhostKit",
+"language": "GDScript",
+"path": "res://ghost_kit.gd"
+}, {
+"base": "Reference",
 "class": "MoveKit",
 "language": "GDScript",
 "path": "res://move_kit.gd"
+}, {
+"base": "Reference",
+"class": "MugenAir",
+"language": "GDScript",
+"path": "res://mugen_air.gd"
 }, {
 "base": "Reference",
 "class": "MugenBuilder",
@@ -45,26 +115,89 @@ _global_script_classes=[ {
 "path": "res://mugen_builder.gd"
 }, {
 "base": "Reference",
+"class": "MugenHints",
+"language": "GDScript",
+"path": "res://mugen_hints.gd"
+}, {
+"base": "Reference",
+"class": "MugenImporter",
+"language": "GDScript",
+"path": "res://mugen_importer.gd"
+}, {
+"base": "Reference",
+"class": "MugenSff",
+"language": "GDScript",
+"path": "res://mugen_sff.gd"
+}, {
+"base": "Reference",
 "class": "MugenSource",
 "language": "GDScript",
 "path": "res://mugen_source.gd"
+}, {
+"base": "Reference",
+"class": "MugenText",
+"language": "GDScript",
+"path": "res://mugen_text.gd"
+}, {
+"base": "Reference",
+"class": "PhraseKit",
+"language": "GDScript",
+"path": "res://phrase_kit.gd"
+}, {
+"base": "Reference",
+"class": "SongLibrary",
+"language": "GDScript",
+"path": "res://song_library.gd"
+}, {
+"base": "Reference",
+"class": "VarietyKit",
+"language": "GDScript",
+"path": "res://variety_kit.gd"
 } ]
 _global_script_class_icons={
 "AudioCues": "",
+"BattleActors": "",
+"BattleHud": "",
+"BattleJudge": "",
+"BattlePause": "",
+"BattleProjectiles": "",
+"BattleResults": "",
+"BattleScore": "",
+"CameraKit": "",
 "CharacterPack": "",
 "ChartLoader": "",
+"ChoreoKit": "",
+"ComboKit": "",
 "FightKit": "",
+"FightPreview": "",
 "GameSettings": "",
+"GapKit": "",
+"GhostKit": "",
 "MoveKit": "",
+"MugenAir": "",
 "MugenBuilder": "",
-"MugenSource": ""
+"MugenHints": "",
+"MugenImporter": "",
+"MugenSff": "",
+"MugenSource": "",
+"MugenText": "",
+"PhraseKit": "",
+"SongLibrary": "",
+"VarietyKit": ""
 }
 
 [application]
 
 config/name="Rhythm Game Proto"
-run/main_scene="res://Calibration.tscn"
+run/main_scene="res://Title.tscn"
 config/icon="res://icon.png"
+
+[display]
+
+window/size/width=1280
+window/size/height=720
+window/stretch/mode="2d"
+window/stretch/aspect="expand"
 
 [gui]
 

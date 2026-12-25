@@ -1,0 +1,107 @@
+[gd_scene load_steps=3 format=2]
+
+[ext_resource path="res://menu.gd" type="Script" id=1]
+[ext_resource path="res://ImportDialog.tscn" type="PackedScene" id=2]
+
+[node name="Menu" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource( 1 )
+
+[node name="Centre" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Box" type="VBoxContainer" parent="Centre"]
+rect_min_size = Vector2( 820, 0 )
+
+[node name="Heading" type="Label" parent="Centre/Box"]
+text = "CHOOSE YOUR FIGHT"
+align = 1
+
+[node name="Sep" type="HSeparator" parent="Centre/Box"]
+
+[node name="Cols" type="HBoxContainer" parent="Centre/Box"]
+
+[node name="SongCol" type="VBoxContainer" parent="Centre/Box/Cols"]
+size_flags_horizontal = 3
+
+[node name="Head" type="Label" parent="Centre/Box/Cols/SongCol"]
+text = "SONG"
+align = 1
+
+[node name="Songs" type="ItemList" parent="Centre/Box/Cols/SongCol"]
+rect_min_size = Vector2( 250, 260 )
+size_flags_vertical = 3
+
+[node name="Info" type="Label" parent="Centre/Box/Cols/SongCol"]
+rect_min_size = Vector2( 250, 190 )
+autowrap = true
+clip_text = true
+
+[node name="EnemyCol" type="VBoxContainer" parent="Centre/Box/Cols"]
+size_flags_horizontal = 3
+
+[node name="Head" type="Label" parent="Centre/Box/Cols/EnemyCol"]
+text = "ENEMY"
+align = 1
+
+[node name="Enemies" type="ItemList" parent="Centre/Box/Cols/EnemyCol"]
+rect_min_size = Vector2( 250, 260 )
+size_flags_vertical = 3
+
+[node name="Pic" type="TextureRect" parent="Centre/Box/Cols/EnemyCol"]
+rect_min_size = Vector2( 250, 190 )
+expand = true
+stretch_mode = 6
+
+[node name="YouCol" type="VBoxContainer" parent="Centre/Box/Cols"]
+size_flags_horizontal = 3
+
+[node name="Head" type="Label" parent="Centre/Box/Cols/YouCol"]
+text = "YOU"
+align = 1
+
+[node name="Players" type="ItemList" parent="Centre/Box/Cols/YouCol"]
+rect_min_size = Vector2( 250, 260 )
+size_flags_vertical = 3
+
+[node name="Pic" type="TextureRect" parent="Centre/Box/Cols/YouCol"]
+rect_min_size = Vector2( 250, 190 )
+expand = true
+stretch_mode = 6
+
+[node name="Note" type="Label" parent="Centre/Box"]
+align = 1
+autowrap = true
+
+[node name="Start" type="Button" parent="Centre/Box"]
+rect_min_size = Vector2( 0, 44 )
+text = "FIGHT!   (Enter)"
+
+[node name="Row" type="HBoxContainer" parent="Centre/Box"]
+
+[node name="Back" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Back to title"
+
+[node name="Import" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Import song..."
+
+[node name="Drafts" type="CheckBox" parent="Centre/Box/Row"]
+text = "Show drafts"
+
+[node name="ImportDialog" parent="." instance=ExtResource( 2 )]
+
+[connection signal="item_selected" from="Centre/Box/Cols/SongCol/Songs" to="." method="_on_pick"]
+[connection signal="item_selected" from="Centre/Box/Cols/EnemyCol/Enemies" to="." method="_on_pick"]
+[connection signal="item_selected" from="Centre/Box/Cols/YouCol/Players" to="." method="_on_pick"]
+[connection signal="item_activated" from="Centre/Box/Cols/SongCol/Songs" to="." method="_on_activated"]
+[connection signal="item_activated" from="Centre/Box/Cols/EnemyCol/Enemies" to="." method="_on_activated"]
+[connection signal="item_activated" from="Centre/Box/Cols/YouCol/Players" to="." method="_on_activated"]
+[connection signal="pressed" from="Centre/Box/Start" to="." method="_start"]
+[connection signal="pressed" from="Centre/Box/Row/Back" to="." method="_back"]
+[connection signal="pressed" from="Centre/Box/Row/Import" to="." method="_on_import"]
+[connection signal="toggled" from="Centre/Box/Row/Drafts" to="." method="_on_drafts"]
+[connection signal="imported" from="ImportDialog" to="." method="_on_imported"]

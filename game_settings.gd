@@ -42,3 +42,22 @@ static func set_cues(on):
 	cfg.load(PATH)
 	cfg.set_value("audio", "cues", on)
 	cfg.save(PATH)
+
+
+# What the select screen picked ("song", "enemy", "player"): a file path, remembered between sessions.
+# Returns `default` if nothing was picked yet or the picked file no longer exists.
+static func get_pick(key, default):
+	var cfg = ConfigFile.new()
+	if cfg.load(PATH) != OK:
+		return default
+	var v = str(cfg.get_value("pick", key, default))
+	if not File.new().file_exists(v):
+		return default
+	return v
+
+
+static func set_pick(key, value):
+	var cfg = ConfigFile.new()
+	cfg.load(PATH)
+	cfg.set_value("pick", key, value)
+	cfg.save(PATH)

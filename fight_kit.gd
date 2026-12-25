@@ -47,9 +47,26 @@ static func attack_color(a):
 	return dir_color(a.dir)
 
 
-# when the enemy's strike pose appears (ranged: the moment it fires)
+# Whether THIS attack is ranged. A move can say so itself ("style": "melee" | "ranged", which
+# MoveKit.prepare copies onto the attack as a["ranged"]); otherwise the character's setting decides.
+static func is_ranged(a, cfg):
+	return a.get("ranged", cfg.ranged)
+
+
+# a move's style, with `default` (the character's setting) for a move that does not say
+static func move_is_ranged(mv, default):
+	return str(mv.get("style", "ranged" if default else "melee")) == "ranged"
+
+
+# the moment the shot leaves the muzzle (ranged: `travel` seconds before the hit) or the blow lands (melee)
+static func fire_time(a, cfg):
+	return a.t - (cfg.travel if is_ranged(a, cfg) else 0.0)
+
+
+# when the enemy's strike pose appears: the firing moment, or earlier when the move fires on a later
+# frame than its first strike frame (MoveKit.prepare sets a["fire_lead"] from the move's fire_frame)
 static func anim_time(a, cfg):
-	return a.t - (cfg.travel if cfg.ranged else 0.0)
+	return fire_time(a, cfg) - a.get("fire_lead", 0.0)
 
 
 # which idle frame to show at time t (the enemy and player use different offsets so they
@@ -68,7 +85,7 @@ static func rec_key(pose, e, duration, cfg):
 
 # bullet progress: 0 at the muzzle, 1 at the player (not clamped; >1 = flew on past)
 static func bullet_progress(a, t, cfg):
-	var t0 = anim_time(a, cfg)
+	var t0 = fire_time(a, cfg)
 	return (t - t0) / (a.t - t0)
 
 
@@ -78,9 +95,9 @@ static func bullet_progress(a, t, cfg):
 # 1 = player, above 1 = flew on past a dodging player), or [] when there is no beam.
 static func beam_range(a, t, cfg, flies_on = false):
 	var length = hold_len(a)
-	if length <= 0.0 or not cfg.ranged:
+	if length <= 0.0 or not is_ranged(a, cfg):
 		return []
-	var t0 = anim_time(a, cfg)
+	var t0 = fire_time(a, cfg)
 	var head = (t - t0) / cfg.travel
 	var tail = (t - (t0 + length)) / cfg.travel
 	var limit = 1.6 if flies_on else 1.0
@@ -138,3 +155,42 @@ static func _bar(angle_deg, half_len, half_w):
 			Vector2(half_len, half_w), Vector2(-half_len, half_w)]:
 		pts.append(c.rotated(r))
 	return pts
+
+
+# ---- player animations: strike_* / dodge_* / hit_* ---------------------------------------------------
+# One set of timing rules, used by battle.gd and by fight_stage.gd:
+#   1. A pose plays its role animation when the pack has one (pack.has_role(pose)); otherwise the old
+#      single pose + rec_* recovery frames are used, exactly as before.
+#   2. Every new input restarts the animation from its first frame (from its first contact frame when the
+#      character.json marks a wind-up: see CharacterPack.anim_skip).
+#   3. The animation gets a window of (hold + recovery) seconds, the same total the old pose + recovery
+#      took. A longer animation is sped up to fit, never beyond ANIM_MAX_SPEEDUP (past that it simply runs
+#      a little longer than the window); a shorter one plays at its own speed, then the player goes
+#      back to idle.
+#   4. While a key is held the animation holds its last frame (or keeps looping, if it loops), and the
+#      player returns to idle when the hold ends.
+
+const ANIM_MAX_SPEEDUP = 3.0
+
+
+# the playback speed that fits an animation of `length` seconds into `window` seconds
+static func anim_fit_speed(length, window):
+	if window <= 0.0 or length <= window:
+		return 1.0
+	return min(length / window, ANIM_MAX_SPEEDUP)
+
+
+# The frame id of the pack's animation for `pose` ("strike_up", "dodge_side", "hit_down" ...), `e` seconds
+# after the input, or "" once it is over (back to idle). `window`: the time it should fit into.
+# `held_for`: seconds a held key keeps it up, counted from the input (0 for a tap).
+# Check pack.has_role(pose) first: with no animation this also returns "".
+static func player_anim_at(pack, pose, e, window, held_for = 0.0):
+	var anim = pack.role_anim(pose)
+	if anim == "" or e < 0.0:
+		return ""
+	var skip = pack.anim_skip(anim)              # the player has no lead time: a strike starts at its first contact frame
+	var length = pack.anim_length(anim) - skip
+	var speed = anim_fit_speed(length, window)
+	if e >= max(length / speed, held_for):
+		return ""
+	return pack.anim_frame(anim, e + skip / speed, speed)

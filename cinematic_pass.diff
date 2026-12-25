@@ -1,0 +1,362 @@
+--- a/choreo_kit.gd
++++ b/choreo_kit.gd
+@@ -66,6 +66,16 @@
+ 		"hitstop_ms": 55,         # visual freeze when a parry connects (real milliseconds; the music runs on)
+ 		"hitstop_hit_ms": 35,     # the same when the player gets hit
+ 		"hitstop_min_gap": 0.3,   # no freeze when the next attack is closer than this (seconds)
++		"rulebook": true,         # the gap rulebook (gap_kit.gd) decides what the fighters do between blows (off: the old run back / pace / walk in)
++		"gap_chain": 0.4,         # a gap shorter than this: the blows are chained, straight to the next start position
++		"gap_short": 0.9,         # shorter than this: hold ground (a quick step, then stand ready)
++		"gap_mid": 2.2,           # shorter than this: reset and face off; longer: a breather (taunt, pace)
++		"reset_depth": 0.7,       # how far back a long reset goes (share of the way to the homes)
++		"face_off": 0.18,         # seconds kept free for standing and facing off before the approach
++		"taunt_pause": 0.25,      # seconds of stillness before and after a taunt
++		"taunt_every": 5.0,       # seconds of a breather before the next taunt
++		"hop_lift": 0.0,          # px a fighter rises during a hop back (0 = stays on the ground; a jump-back animation looks better with ~60)
++		"dash_chance": 0.34,      # share of resets that end in a dash in (only a fighter with a dash_in or run animation)
+ 	}
+ 
+ 
+@@ -132,6 +142,15 @@
+ 	t.hitstop_ms = int(clamp(float(t.hitstop_ms), 0.0, 250.0))
+ 	t.hitstop_hit_ms = int(clamp(float(t.hitstop_hit_ms), 0.0, 250.0))
+ 	t.hitstop_min_gap = clamp(float(t.hitstop_min_gap), 0.0, 3.0)
++	t.gap_chain = clamp(float(t.gap_chain), 0.0, 3.0)
++	t.gap_short = clamp(float(t.gap_short), t.gap_chain, 5.0)
++	t.gap_mid = clamp(float(t.gap_mid), t.gap_short, 20.0)
++	t.reset_depth = clamp(float(t.reset_depth), 0.1, 1.0)
++	t.face_off = clamp(float(t.face_off), 0.0, 2.0)
++	t.taunt_pause = clamp(float(t.taunt_pause), 0.0, 2.0)
++	t.taunt_every = clamp(float(t.taunt_every), 0.5, 60.0)
++	t.hop_lift = clamp(float(t.hop_lift), 0.0, 400.0)
++	t.dash_chance = clamp(float(t.dash_chance), 0.0, 1.0)
+ 	return t
+ 
+ 
+@@ -274,6 +293,10 @@
+ 		out["role"] = "neutral" if calm else p.role
+ 		out["d"] = p.d
+ 		out["win_role"] = "neutral" if calm else p.get("win_role", "neutral")
++		out["u"] = p.get("u", 0.0)                         # progress through the leg (0-1), seconds into it, the camera hint (see camera_kit.gd)
++		out["e"] = p.get("e", 0.0)
++		out["cam"] = {} if calm else p.get("cam", {})
++		out.lift = max(out.lift, float(p.get("lift", 0.0)))   # a hop back may leave the ground
+ 		return out
+ 	var ret = _retreat(entries, t, cfg, tune)
+ 	if ret != null:
+@@ -347,6 +370,8 @@
+ 		if not is_player:
+ 			return {}                                         # the enemy shows its own move's frames
+ 		role = str(mo.get("win_role", "neutral"))
++	if role == "taunt" and is_player:
++		role = "neutral"                                        # only the enemy shows off
+ 	var res = _resolve(pack, role)
+ 	if res.empty():
+ 		return {}
+@@ -355,6 +380,10 @@
+ 	var length = pack.anim_length(res.id)
+ 	if length <= 0.0:
+ 		return {}
++	if res.role == role and (role == "taunt" or role == "hop_back" or role == "dash_in"):
++		if role == "taunt":
++			return {"id": res.id, "t": float(mo.get("e", 0.0))}                  # a taunt plays in real time
++		return {"id": res.id, "t": clamp(float(mo.get("u", 0.0)), 0.0, 1.0) * length}   # a hop / dash plays once over the leg
+ 	var u = float(mo.d) * share / _stride_px(pack, res, length, tune)
+ 	if (role == "walk_back" or role == "run_back") and res.fwd:
+ 		return {"id": res.id, "t": (1.0 - fposmod(u, 1.0)) * length}      # a forward walk played backwards from its last frame
+@@ -371,6 +400,10 @@
+ 		"walk_back": [["walk_back", false, "walk"], ["walk_fwd", true, "walk"]],
+ 		"run": [["run", true, "run"], ["walk_fwd", true, "walk"]],
+ 		"run_back": [["run_back", false, "run"], ["walk_back", false, "walk"], ["run", true, "run"], ["walk_fwd", true, "walk"]],
++		# the optional roles of the gap rulebook (gap_kit.gd); each falls back to what the fighter does have
++		"taunt": [["taunt", true, "walk"]],
++		"hop_back": [["hop_back", false, "run"], ["run_back", false, "run"], ["walk_back", false, "walk"], ["run", true, "run"], ["walk_fwd", true, "walk"]],
++		"dash_in": [["dash_in", true, "run"], ["run", true, "run"], ["walk_fwd", true, "walk"]],
+ 	}
+ 	for c in order[role]:
+ 		if pack.has_role(c[0]):
+@@ -401,6 +434,15 @@
+ 		if v <= 0.0:
+ 			v = h * pair[2]
+ 		out[pair[0]] = max(v * tune.speed_scale / share, 20.0)
++	out["hop"] = out.runback * 1.1                         # a hop back / a dash in are a little quicker than a run
++	out["dash"] = out.run * 1.15
++	var caps = {"taunt": false, "hop_back": false, "dash_in": false, "taunt_len": 0.0}      # the optional roles this fighter has (gap_kit.gd)
++	if pack != null:
++		for r in ["taunt", "hop_back", "dash_in"]:
++			caps[r] = pack.has_role(r)
++		if caps.taunt:
++			caps["taunt_len"] = pack.anim_length(pack.role_anim("taunt"))
++	out["caps"] = caps
+ 	return out
+ 
+ 
+@@ -450,7 +492,8 @@
+ 	var dense = _dense_prev(entries, nxt, cfg, tune)
+ 	if dense:
+ 		return {"c": c0, "role": "neutral", "d": 0.0, "win": false}
+-	var legs = _legs(t0, c0, start_of(entries[nxt], cfg), _arrival(entries[nxt], cfg, tune, false), loco, tune)
++	var ctx = {"prev": entries[nxt - 1] if nxt > 0 else null, "next": entries[nxt]}
++	var legs = _legs(t0, c0, start_of(entries[nxt], cfg), _arrival(entries[nxt], cfg, tune, false), loco, tune, ctx)
+ 	return _eval(legs, t)
+ 
+ 
+@@ -499,7 +542,9 @@
+ 
+ 
+ # The legs that take the fighters from closing c0 at time t0 to c1 at time t1, exactly on time.
+-static func _legs(t0, c0, t1, c1, loco, tune):
++static func _legs(t0, c0, t1, c1, loco, tune, ctx = {}):
++	if tune.get("rulebook", true) and loco.has("caps"):     # the gap rulebook (gap_kit.gd); off: the original legs below
++		return GapKit.legs(t0, c0, t1, c1, loco, tune, ctx)
+ 	var T = t1 - t0
+ 	if T <= 0.001:
+ 		return [_leg(t0, 0.001, c1, c1, "neutral")]
+@@ -565,7 +610,8 @@
+ 	var u = clamp((t - leg.t0) / leg.dur, 0.0, 1.0)
+ 	var s = _smooth(u)
+ 	var dc = leg.c1 - leg.c0
+-	return {"c": leg.c0 + dc * s, "role": leg.role, "d": abs(dc) * s, "win": false}
++	return {"c": leg.c0 + dc * s, "role": leg.role, "d": abs(dc) * s, "win": false, "u": u, "e": max(t - leg.t0, 0.0),
++		"cam": leg.get("cam", {}), "lift": float(leg.get("lift_peak", 0.0)) * 4.0 * u * (1.0 - u)}
+ 
+ 
+ static func _eval(legs, t):
+--- a/fight_stage.gd
++++ b/fight_stage.gd
+@@ -55,6 +55,11 @@
+ var player_stand = Vector2(PLAYER_X, GROUND_Y)
+ var motion = {}                  # ChoreoKit.motion() of the moment shown
+ var tune = {}                    # ChoreoKit's tunables: the same ones the game uses
++var world = null                 # every fighter, ghost, shot and effect is a child of this; the camera moves it (camera_kit.gd)
++var camera_on = true             # false: the whole stage, always (the camera is a pure function, so this is just a switch)
++var cam_tune = {}                # CameraKit's tunables (user://camera.json)
++var fighter_h = 160.0            # the enemy's height in px, for where the camera looks
++var last_shot = null             # the camera's last shot (CameraKit.shot_at), for tools and tests
+ 
+ 
+ func setup(rect, enemy_pack, player_pack):
+@@ -86,6 +91,16 @@
+ 	scale = Vector2(sc, sc)
+ 	position = rect.position + (rect.size - Vector2(STAGE_W, STAGE_H) * sc) * 0.5
+ 	z_index = -10                                # behind the editor's UI
++	# the camera: everything below is a child of `world`, which the camera moves and zooms; the stage clips to its own frame so a
++	# zoomed picture never spills over the editor
++	cam_tune = CameraKit.load_tune()
++	fighter_h = enemy_pack.height if enemy_pack.height > 0.0 else 160.0
++	world = Node2D.new()
++	world.name = "World"
++	add_child(world)
++	world.add_child(Backdrop.new())
++	VisualServer.canvas_item_set_clip(get_canvas_item(), true)
++	VisualServer.canvas_item_set_custom_rect(get_canvas_item(), true, Rect2(0, 0, STAGE_W, STAGE_H))
+ 
+ 	# sprites, anchored at the feet (each pack says where its feet are inside its frames)
+ 	enemy = _make_sprite(enemy_pack.sprite_offset_for("left"), enemy_home, enemy_pack.wants_flip("left"))
+@@ -105,7 +120,7 @@
+ 	spark.color = Color(1, 1, 1, 0.9)
+ 	spark.z_index = 6
+ 	spark.visible = false
+-	add_child(spark)
++	world.add_child(spark)
+ 	update()
+ 
+ 
+@@ -115,7 +130,7 @@
+ 	s.flip_h = flip
+ 	s.offset = offset
+ 	s.position = pos
+-	add_child(s)
++	world.add_child(s)
+ 	return s
+ 
+ 
+@@ -126,9 +141,14 @@
+ 	entries = MoveKit.prepare(taps, pack, cfg)
+ 
+ 
+-func _draw():
+-	draw_rect(Rect2(0, 0, STAGE_W, STAGE_H), Color(0.91, 0.89, 0.85))
+-	draw_line(Vector2(0, GROUND_Y), Vector2(STAGE_W, GROUND_Y), Color(0.72, 0.69, 0.61), 2.0)
++# the wall and the floor: a child of `world`, so the camera moves it along with the fighters
++class Backdrop extends Node2D:
++	func _init():
++		z_index = -20
++
++	func _draw():
++		draw_rect(Rect2(0, 0, 1000.0, 520.0), Color(0.91, 0.89, 0.85))
++		draw_line(Vector2(0, 450.0), Vector2(1000.0, 450.0), Color(0.72, 0.69, 0.61), 2.0)
+ 
+ 
+ # ---- the main entry point ---------------------------------------------------------------------
+@@ -170,6 +190,24 @@
+ 	_update_marker(st)
+ 	_update_bullets(t)
+ 	_update_beams(t, rx)
++	_update_camera(t)
++
++
++# the camera: a pure function of the chart and the moment (camera_kit.gd), applied to `world`
++func _update_camera(t):
++	if world == null:
++		return
++	if not camera_on or not cam_tune.enabled:
++		world.position = Vector2.ZERO
++		world.scale = Vector2.ONE
++		last_shot = null
++		return
++	var bounds = Rect2(0, 0, STAGE_W, STAGE_H)
++	var shot = CameraKit.shot_at(entries, t, cfg, cam_tune, motion)
++	var v = CameraKit.view(shot, player_stand, enemy_stand, fighter_h, bounds, cam_tune)
++	world.scale = Vector2(v.zoom, v.zoom)
++	world.position = bounds.size * 0.5 - v.center * v.zoom
++	last_shot = shot
+ 
+ 
+ # ---- what a perfect player does ---------------------------------------------------------------
+@@ -245,8 +283,8 @@
+ 
+ func _make_trail(sprite, color):
+ 	var trail = load("res://afterimage.gd").new()
+-	add_child(trail)
+-	move_child(trail, sprite.get_index())
++	world.add_child(trail)
++	world.move_child(trail, sprite.get_index())
+ 	trail.setup(color)
+ 	return trail
+ 
+@@ -288,7 +326,7 @@
+ 		marker = FightKit.make_marker(a)
+ 		if marker:
+ 			marker.z_index = 5
+-			add_child(marker)
++			world.add_child(marker)
+ 	if marker:
+ 		marker.position = enemy.position + Vector2(-20, -320)
+ 
+@@ -391,7 +429,7 @@
+ 	core.color = Color(1, 1, 1, 0.9)
+ 	n.add_child(outer)
+ 	n.add_child(core)
+-	add_child(n)
++	world.add_child(n)
+ 	return {"node": n, "outer": outer, "core": core}
+ 
+ 
+@@ -410,7 +448,7 @@
+ 		var n = Node2D.new()
+ 		n.z_index = 1
+ 		n.visible = false
+-		add_child(n)
++		world.add_child(n)
+ 		bullet_pool.append({"node": n, "key": ""})
+ 	var slot = bullet_pool[k]
+ 	var key = "%s_%s" % [FightKit.kind_of(a), a.dir]
+--- a/battle.gd
++++ b/battle.gd
+@@ -189,6 +189,13 @@
+ var cfg = {}                     # settings handed to FightKit (the shared timeline code)
+ var knock = 0.0
+ 
++# the camera (camera_kit.gd): a Camera2D framed by CameraKit every frame. The HUD, pause and results are on their own CanvasLayers,
++# so it only moves the fight. F6 switches it off and on.
++var cam = null
++var cam_tune = {}
++var camera_on = true
++var cam_kick = 0.0               # a hit or a connected parry shakes the camera a little; it fades
++
+ # reactions, all in song time
+ var hit_until = 0.0
+ var hit_dir = "side"
+@@ -270,6 +277,13 @@
+ 	ghost.offset = enemy.offset
+ 	ghost.flip_h = enemy.flip_h
+ 	choreo = ChoreoKit.load_tune()
++	cam_tune = CameraKit.load_tune()
++	camera_on = cam_tune.enabled
++	cam = Camera2D.new()
++	cam.name = "Camera"
++	cam.position = size * 0.5
++	add_child(cam)
++	cam.current = true
+ 	# the homes, pushed apart around the middle by the `spread` tunable so there is room to walk (1 = as it always was)
+ 	var mid_x = size.x * 0.5
+ 	var px = clamp(mid_x + (size.x * PLAYER_X - mid_x) * choreo.spread, size.x * 0.08, size.x * 0.92)
+@@ -457,6 +471,7 @@
+ 
+ 	actors._update_ghosts(t, st)
+ 	actors._update_marker(st.phase)
++	_update_camera(t, delta)
+ 	projectiles._update_bullets(t)
+ 	projectiles._update_beams(t)
+ 	projectiles._update_sparks(t)
+@@ -469,6 +484,21 @@
+ func hitstop(ms):
+ 	if ms > 0:
+ 		hitstop_pending = max(hitstop_pending, int(ms))
++		cam_kick = max(cam_kick, float(ms) / 55.0)      # the camera feels the impact too
++
++
++# Frames the fight (camera_kit.gd): where the camera looks and how far in, from the chart and the clock, plus the kick of a hit.
++func _update_camera(t, delta):
++	if cam == null:
++		return
++	var bounds = Rect2(Vector2.ZERO, get_viewport_rect().size)
++	if not camera_on or ended:
++		CameraKit.apply_to_camera2d(cam, {"center": bounds.position + bounds.size * 0.5, "zoom": 1.0})
++		return
++	cam_kick = lerp(cam_kick, 0.0, min(1.0, 7.0 * delta))
++	var shot = CameraKit.add_kick(CameraKit.shot_at(attacks, t, cfg, cam_tune, motion), cam_kick, t, cam_tune)
++	var h = enemy_pack.height if enemy_pack.height > 0.0 else 160.0
++	CameraKit.apply_to_camera2d(cam, CameraKit.view(shot, player.position, enemy_stand, h, bounds, cam_tune))
+ 
+ 
+ func kind_of(a):
+@@ -531,6 +561,9 @@
+ 			cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+ 			GameSettings.set_cues(cues_on)
+ 			show_msg("CUES ON" if cues_on else "CUES OFF")
++		elif event.scancode == KEY_F6:
++			camera_on = not camera_on
++			show_msg("CAMERA ON" if camera_on else "CAMERA OFF")
+ 	if event.is_action_pressed(DODGE_ACTION) and not event.is_echo():
+ 		judge.try_dodge()
+ 		return
+--- a/mugen_builder.gd
++++ b/mugen_builder.gd
+@@ -69,10 +69,12 @@
+ # the roles of a fighter that is moving about between blows (all optional; they loop, and the game plays them by how far the
+ # fighter has moved, see choreo_kit.gd): a stance, walking forward / backward (toward / away from the opponent), running forward
+ # and running or dashing backward. A missing one falls back: walk backward plays the forward walk in reverse, run uses the walk.
+-const MOVE_ROLES = ["neutral", "walk_fwd", "walk_back", "run", "run_back"]
++# three more, optional, used by the gap rulebook (gap_kit.gd) to stage the time between blows: a taunt (plays once, in real time), a hop
++# back and a dash in (each plays once, stretched over its move). A sequence (e.g. jump_back) can be assigned to any of them.
++const MOVE_ROLES = ["neutral", "walk_fwd", "walk_back", "run", "run_back", "taunt", "hop_back", "dash_in"]
+ # every role a mapping can assign; each becomes an animation in the built package
+ const ALL_ROLES = ["idle", "stagger", "hit_up", "hit_side", "hit_down", "strike_up", "strike_side",
+-		"strike_down", "dodge_up", "dodge_side", "dodge_down", "neutral", "walk_fwd", "walk_back", "run", "run_back"]
++		"strike_down", "dodge_up", "dodge_side", "dodge_down", "neutral", "walk_fwd", "walk_back", "run", "run_back", "taunt", "hop_back", "dash_in"]
+ # character.json already has a "roles" LIST (["enemy", "player"]) that menu.gd and song_library.gd read,
+ # so the role -> animation table is written under this key instead
+ const ROLE_ANIMS_KEY = "role_anims"
+@@ -755,7 +757,7 @@
+ # MUGEN fighters follow one numbering: 0 stand, 20 / 21 walk forward / back, 100 run forward, 105 hop back, 40 jump start,
+ # 41 / 42 / 43 the jump in the air (neutral / forward / back), 47 landing, 600 to 699 air attacks. These are SUGGESTIONS: the
+ # author's own animations may differ, so look at them in the preview.
+-const MOVE_SUGGESTIONS = [["neutral", 0], ["walk_fwd", 20], ["walk_back", 21], ["run", 100], ["run_back", 105]]
++const MOVE_SUGGESTIONS = [["neutral", 0], ["walk_fwd", 20], ["walk_back", 21], ["run", 100], ["run_back", 105], ["taunt", 195]]
+ 
+ 
+ # Fills the movement roles that are still empty from the usual action numbers. Returns what it did, one line each.
+--- a/mugen_mapper.gd
++++ b/mugen_mapper.gd
+@@ -120,6 +120,9 @@
+ 	["Walk backward (away from the opponent)", "walk_back"],
+ 	["Run forward", "run"],
+ 	["Run / dash backward", "run_back"],
++	["Taunt (optional: plays once during a long pause)", "taunt"],
++	["Hop back (optional: plays once as it backs off; a jump-back sequence works)", "hop_back"],
++	["Dash in (optional: plays once as it rushes in)", "dash_in"],
+ ]
+ # [label, slots] for the Pose menu
+ const POSE_CHOICES = [

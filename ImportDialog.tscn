@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=2]
+
+[ext_resource path="res://import_dialog.gd" type="Script" id=1]
+
+[node name="ImportDialog" type="FileDialog"]
+margin_right = 760.0
+margin_bottom = 480.0
+window_title = "Import a song"
+resizable = true
+mode = 0
+access = 2
+filters = PoolStringArray( "*.osz, *.osu, *.mp3, *.ogg ; Songs and osu! maps" )
+script = ExtResource( 1 )
+
+[connection signal="file_selected" from="." to="." method="_on_file_selected"]

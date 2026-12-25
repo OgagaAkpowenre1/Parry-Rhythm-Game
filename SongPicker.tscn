@@ -1,0 +1,78 @@
+[gd_scene load_steps=3 format=2]
+
+[ext_resource path="res://song_picker.gd" type="Script" id=1]
+[ext_resource path="res://ImportDialog.tscn" type="PackedScene" id=2]
+
+[node name="SongPicker" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource( 1 )
+
+[node name="Centre" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Box" type="VBoxContainer" parent="Centre"]
+rect_min_size = Vector2( 820, 0 )
+
+[node name="Heading" type="Label" parent="Centre/Box"]
+text = "TAP RECORDER"
+align = 1
+
+[node name="Cols" type="HBoxContainer" parent="Centre/Box"]
+
+[node name="Songs" type="ItemList" parent="Centre/Box/Cols"]
+rect_min_size = Vector2( 250, 360 )
+size_flags_vertical = 3
+
+[node name="Charts" type="ItemList" parent="Centre/Box/Cols"]
+rect_min_size = Vector2( 250, 360 )
+size_flags_vertical = 3
+
+[node name="NewName" type="LineEdit" parent="Centre/Box"]
+placeholder_text = "Name for a new chart (optional)"
+
+[node name="Row" type="HBoxContainer" parent="Centre/Box"]
+
+[node name="Back" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Back"
+size_flags_horizontal = 3
+
+[node name="Import" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Import song..."
+size_flags_horizontal = 3
+
+[node name="Attach" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Attach old chart"
+size_flags_horizontal = 3
+
+[node name="Finish" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Mark finished"
+size_flags_horizontal = 3
+
+[node name="New" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "New chart"
+size_flags_horizontal = 3
+
+[node name="Open" type="Button" parent="Centre/Box/Row"]
+rect_min_size = Vector2( 0, 44 )
+text = "Open chart"
+size_flags_horizontal = 3
+
+[node name="ImportDialog" parent="." instance=ExtResource( 2 )]
+
+[connection signal="item_selected" from="Centre/Box/Cols/Songs" to="." method="_on_song"]
+[connection signal="item_selected" from="Centre/Box/Cols/Charts" to="." method="_on_chart"]
+[connection signal="item_activated" from="Centre/Box/Cols/Charts" to="." method="_on_activated"]
+[connection signal="imported" from="ImportDialog" to="." method="_on_imported"]
+[connection signal="pressed" from="Centre/Box/Row/Back" to="." method="_on_Back"]
+[connection signal="pressed" from="Centre/Box/Row/Import" to="." method="_on_Import"]
+[connection signal="pressed" from="Centre/Box/Row/Attach" to="." method="_on_Attach"]
+[connection signal="pressed" from="Centre/Box/Row/Finish" to="." method="_on_Finish"]
+[connection signal="pressed" from="Centre/Box/Row/New" to="." method="_on_New"]
+[connection signal="pressed" from="Centre/Box/Row/Open" to="." method="_on_Open"]

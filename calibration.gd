@@ -40,10 +40,19 @@ func _ready():
 	music.stream = load(TRACK)
 	add_child(music)
 
+	var layer = CanvasLayer.new()                # a Control root: anchors only work under a Control, not under this Node2D
+	add_child(layer)
+	var ui = Control.new()
+	ui.anchor_right = 1.0
+	ui.anchor_bottom = 1.0
+	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(ui)
 	label = Label.new()
-	add_child(label)
-	label.rect_position = Vector2(size.x * 0.1, size.y * 0.55)
-	label.rect_size = Vector2(size.x * 0.8, size.y * 0.4)
+	ui.add_child(label)
+	label.anchor_left = 0.1                      # anchored, so it follows the window if it is resized
+	label.anchor_right = 0.9
+	label.anchor_top = 0.55
+	label.anchor_bottom = 0.95
 	label.align = Label.ALIGN_CENTER
 	label.autowrap = true
 	_show_intro()

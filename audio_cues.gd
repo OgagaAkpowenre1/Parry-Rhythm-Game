@@ -14,7 +14,8 @@ extends Reference
 #
 # WHAT EACH SOUND TELLS YOU. The rule is that you can always tell what is coming by ear:
 #   when       two lead-in ticks, 0.5 s and 0.25 s before contact, then the contact sound on the
-#              beat you respond to. Always counted from the real contact time, so a delayed
+#              beat you respond to. In a quick run (notes closer than RUN_GAP) only the first note
+#              gets the ticks, so one note's count-in never mixes with the last one's sound. Always counted from the real contact time, so a delayed
 #              strike never fools the ear.
 #   direction  pitch: up high, side middle, down low
 #   kind       sound: either = soft wooden tick, parry-only = metallic ping, dodge-only = airy
@@ -28,6 +29,7 @@ extends Reference
 
 const RATE = 22050                         # mono, 16-bit
 const LEAD_OFFSETS = [0.5, 0.25]           # seconds before contact
+const RUN_GAP = 0.7                        # a note this soon after the last one gets no count-in
 const PITCH = {"up": 880.0, "side": 660.0, "down": 495.0}
 
 const LEVEL_LEAD = 0.45
@@ -52,14 +54,17 @@ func _init():
 func bake(entries, cfg, song_length):
 	var events = []
 	var flurry = cfg.get("flurry_hz", 7.0)
+	var last_end = -100.0
 	for a in entries:
 		var d = a.dir
 		var kind = FightKit.kind_of(a)
 		var fake = FightKit.is_fake(a)
 		var length = FightKit.hold_len(a)
 
-		for off in LEAD_OFFSETS:
-			_add(events, a.t - off, _voice(d, kind, fake, "lead"))
+		if a.t - last_end >= RUN_GAP:
+			for off in LEAD_OFFSETS:
+				_add(events, a.t - off, _voice(d, kind, fake, "lead"))
+		last_end = a.t + length
 		if length > 0.0:
 			_add(events, a.t, _hold_tone(d, kind, length, cfg.ranged, flurry))
 			_add(events, a.t + length, _voice(d, kind, false, "release"))

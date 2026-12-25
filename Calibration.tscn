@@ -4,4 +4,4 @@
 
 [node name="Calibration" type="Node2D"]
 script = ExtResource( 1 )
-next_scene = "res://Main.tscn"
+next_scene = "res://Battle.tscn"

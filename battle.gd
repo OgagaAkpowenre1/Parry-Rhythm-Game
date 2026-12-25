@@ -1,0 +1,680 @@
+extends Node2D
+
+# Scene: Node2D (this script) with children:
+#   Music (AudioStreamPlayer), Enemy (Sprite), Player (Sprite), Ghost (Sprite),
+#   Label, Timer (one-shot countdown, "timeout" connected to _on_Timer_timeout)
+# (The Tween node is no longer used; you can delete it.)
+# Upcoming-frame ghosts and bullets are created in code.
+#
+# Controls: Up / Down / Right arrows parry that direction. One dodge key (DODGE_ACTION)
+# dodges ANY attack; the game picks the matching dodge pose from the attack's direction
+# (high -> duck, low -> jump, mid -> sway back).
+#
+# Attack kinds (set per attack in the chart):
+#   either : parry OR dodge works. No marker.
+#   parry  : must be parried. Marked with a ringed diamond (direction colour). Dodging it fails.
+#   dodge  : must be dodged. Marked with a red X, red effects. Parrying it fails.
+# Using the wrong answer on a parry-only / dodge-only attack counts as getting hit.
+#
+# Winning: every parry drains the enemy's rhythm bar; dodging gives nothing back, and getting
+# hit lets it recover some. Parry enough (BREAK_RATIO of the parry-able attacks) and its rhythm
+# BREAKS: it collapses and the fight ends. Otherwise you just outlast it: the song ends and
+# you SURVIVE. The results screen shows how it went; Enter plays again.
+#
+# Rhythm variety (set per attack in the chart):
+#   doubles : two attacks close together. The second wind-up is squeezed into the gap, and a
+#             ghost of the follow-up appears during the first so the combo can be read.
+#   "delay" : seconds the enemy waits, trembling, at the wind-up before snapping through.
+#             The ghost stays faint and steady while it waits, so it doesn't give away the beat.
+#   "fake"  : a feint. It winds up like a real attack, then pulls back. Its ghost FLICKERS.
+#             Pressing parry/dodge on a feint gets you hit ("FEINT!").
+#
+# AUDIO CUES: the whole chart is baked into one audio track (audio_cues.gd) that plays in sync with
+# the song, so you can hear what is coming: two lead-in ticks, then the contact sound. Pitch =
+# direction (up high, down low), sound = kind (wooden tick / metallic ping / airy whoosh), a wobble
+# = feint, a sustained tone = hold note, a rattle = the enemy waiting (delay). Delays do NOT fool
+# the ear: the ticks always count down to the real contact moment. F5 turns them on / off.
+#
+# HOLD NOTES ("hold" = how many seconds the attack lasts)
+#   Ranged enemy : fires a BEAM for that long. Its head reaches you at "t", its tail at t + hold.
+#   Melee enemy  : keeps up a BARRAGE of strikes for that long, all in one direction.
+#   You press the answer at "t" as usual, then KEEP THE KEY DOWN until the beam runs out / the
+#   barrage ends (the bar above your head drains). Hold the matching direction key to block,
+#   or the dodge key to evade (parry-only / dodge-only attacks still need their own answer).
+#   Let go early and you take it (DROPPED!); holding through the end counts as success.
+#   Blocking a hold drains the enemy's rhythm in proportion to its length.
+#
+# Chart timing: each attack's "t" is the moment of CONTACT, i.e. when the bullet arrives
+# at the player (ranged) or the blow lands (melee). Existing charts work unchanged.
+
+# ---- characters ---------------------------------------------------------------
+# Each fighter is a DATA PACKAGE: a character.json plus its frames, made by fighters.py (or by an
+# importer for other sources). The package says whether the fighter is ranged (fires bullets and
+# beams at you) or melee (lunges in), how long its wind-up should be readable for, and describes
+# every move as frames with durations. The scheduler (move_kit.gd) plays those moves on the beat.
+# Copy a generated fighter's folder (character.json + poses/) into the project, for example
+# res://characters/gunman/ . Frames of your own characters can be PNGs.
+const ENEMY_PACK = "res://characters/kfm/character.json"
+const PLAYER_PACK = "res://characters/kfm/character.json"
+
+# ---- timing -----------------------------------------------------------------
+const WINDOW = 0.12            # +/- seconds around "t" for a successful parry
+const TELEGRAPH_OVERRIDE = 0.0 # seconds the wind-up should be readable for; 0 = the character's own
+const BULLET_TRAVEL = 0.5      # seconds the bullet flies; total warning = telegraph + travel
+
+# ---- layout -----------------------------------------------------------------
+const PLAYER_X = 0.35          # fractions of screen width / height
+const ENEMY_X = 0.65
+const GROUND_Y = 0.78
+const MELEE_REACH = 210.0      # px from enemy hip to player hip when a melee blow lands
+const LUNGE_START = 0.4        # lunge begins this far (0-1) into the telegraph
+const LUNGE_RETURN = 4.0       # how fast the enemy retreats afterwards (higher = faster)
+const KNOCKBACK = 30           # px the enemy is pushed back by a parry
+const KNOCK_RETURN = 12.0
+
+# ---- reactions --------------------------------------------------------------
+const HIT_TIME = 0.14
+const STAGGER_TIME = 0.18
+const PLAYER_FLINCH = 0.25
+
+# ---- dodge ------------------------------------------------------------------
+const DODGE_ACTION = "ui_accept"  # Space / Enter by default. Add a custom input action later.
+const DODGE_WINDOW = 0.12         # +/- seconds around "t" for a successful dodge
+const DODGE_LOCKOUT = 0.5         # a mistimed dodge locks the key out this long (stops mashing)
+
+# ---- player animation -------------------------------------------------------
+# The pose appears INSTANTLY on input (no lag), is held briefly, then eases back to idle
+# through recovery frames.
+const PLAYER_POSE_TIME = 0.12         # strike / hit pose hold
+const DODGE_POSE_TIME = 0.2           # dodge pose hold
+const PLAYER_REC_TIME = 0.25     # time spent easing back to idle
+# seconds per breathing cycle; 0 = the character's own. Set it to a beat length to bob in time
+const IDLE_PERIOD = 0.0
+
+# ---- feedback ---------------------------------------------------------------
+const MSG_TIME = 0.6             # how long label messages stay up (seconds)
+var sfx_db = {"parry": 0.0, "whiff": -8.0, "dodge": -4.0, "hit": -2.0}
+const SFX_PITCH_VARIATION = 0.06  # +/- random pitch so repeats don't sound identical
+
+# ---- ghosts -----------------------------------------------------------------
+const GHOST_MAX_ALPHA = 0.8
+const NEXT_GHOSTS = 2
+const NEXT_GHOST_ALPHA = 0.4
+
+# ---- rhythm variety -----------------------------------------------------------
+const TELE_MIN = 0.12            # shortest wind-up when attacks are packed tightly (doubles)
+const COMBO_GAP = 0.6            # an attack this close behind another is previewed by a ghost
+const INSTANT_ATTACKS = true       # true: attacks are instant and the ghost trail shows what is coming (ghost_kit.gd). false: the original telegraphed wind-up
+const FOLLOW_GHOST_ALPHA = 0.4
+const DELAY_GHOST_ALPHA = 0.25    # delayed strikes: faint, steady ghost while the enemy waits
+const FAKE_RETRACT = 0.3         # how long a feint takes to pull back
+const FLICKER_HZ = 14.0          # a feint's ghost flickers: its rhythm is wavering
+
+var offset = 0.0               # seconds; loaded from the saved calibration in _ready
+var _last_time = 0.0           # keeps the song clock from ever running backwards
+var _time_override = -1.0      # test hook (see song_time)
+
+# ---- enemy rhythm (the win condition) -----------------------------------------------
+const BREAK_RATIO = 0.8          # parry this share of the parry-able attacks to break the enemy
+const REGAIN_ON_HIT = 0.5        # a mistake gives the enemy back this many parries' worth
+const ENEMY_MIN_ALPHA = 0.45     # the enemy fades toward this as its rhythm runs out
+const RESULT_DELAY = 1.6         # seconds between the break and the results screen
+const SHOW_RHYTHM_METER = true
+
+# ---- audio cues ------------------------------------------------------------------------
+const CUE_VOLUME_DB = -6.0         # relative to the song; F5 toggles them
+
+# ---- hold notes ------------------------------------------------------------------------
+const RESULTS_AFTER = 4.0          # seconds after the last note before the results show
+const HOLD_END_WINDOW = 0.15       # letting go this close to the end counts as holding all the way
+const HOLD_WEIGHT_PER_SEC = 0.75   # a blocked hold drains this much extra rhythm per second
+const HOLD_BAR_LEAD = 1.0          # the hold bar appears this long before the note
+const HOLD_BAR_PX_PER_SEC = 140.0
+const HOLD_BAR_H = 12.0
+
+# ---- timing diagnostics -----------------------------------------------------
+const SHOW_HIT_METER = true             # F3 toggles it while playing
+const ATTEMPT_RADIUS = 0.35             # presses this close to an attack count as attempts at it
+const CALIBRATION_SCENE = "res://Calibration.tscn"   # F4 opens it
+const MENU_SCENE = "res://Menu.tscn"                 # Esc goes back to the select screen
+
+const MAP_DIR = "res://songs/test/"
+const MAP_FILE = "map.osu"
+const MIN_GAP = 0.9            # try 0.5 for denser charts
+const START_AFTER = 1.5
+const DIRS = ["up", "down", "side"]
+
+# Bullet start (relative to the enemy's feet, enemy faces left) and aim point (relative to
+# the player's feet). These are eyeballed from the poses; nudge them until bullets leave
+# the muzzle and land on the body convincingly.
+var muzzle = {
+	"up": Vector2(-50, -310),
+	"side": Vector2(-120, -200),
+	"down": Vector2(-70, -100),
+}
+var aim = {
+	"up": Vector2(0, -260),
+	"side": Vector2(0, -190),
+	"down": Vector2(0, -70),
+}
+var dir_colors = {
+	"up": Color("3ec6ff"),
+	"down": Color("ff5c8a"),
+	"side": Color("ffd23f"),
+}
+
+var dodge_color = Color("ff3b3b")    # dodge-only attacks, whatever their direction
+const MARKER_OFFSET = Vector2(-20, -320)   # kind marker above the enemy's head
+
+var attacks = []
+var anim_i = 0           # which attack the enemy is currently animating
+var input_i = 0          # which attack the player is currently being judged on
+var next_fire = 0         # the next attack whose firing moment has not come yet
+var ranged = true
+var telegraph = 0.8
+var enemy_pack = null            # CharacterPack of the enemy
+var player_pack = null
+var p_cfg = {}                   # the player's idle / recovery settings (from its pack)
+var e_tex = {}
+var p_tex = {}
+var keys = {"ui_up": "up", "ui_down": "down", "ui_right": "side"}
+
+var enemy_home = Vector2.ZERO
+var player_home = Vector2.ZERO    # where the player stands in neutral (the player steps off it: see ChoreoKit)
+var enemy_stand = Vector2.ZERO    # where the enemy stands now, before knockback and tremble (shots leave from here)
+var lunge_dist = 0.0
+var choreo = {}                   # ChoreoKit's tunables (defaults, plus user://choreo.json)
+var hitstop_pending = 0           # ms of freeze asked for; it starts on the next frame, after the hit pose is up
+var hitstop_until = 0             # OS ticks (ms) the fighters' pictures stay frozen until
+var motion = {}                  # ChoreoKit.motion() of the last unfrozen frame (the actors pick walk / run frames from it)
+var last_state = null             # the enemy's MoveKit state from the last unfrozen frame
+var cfg = {}                     # settings handed to FightKit (the shared timeline code)
+var knock = 0.0
+
+# the camera (camera_kit.gd): a Camera2D framed by CameraKit every frame. The HUD, pause and results are on their own CanvasLayers,
+# so it only moves the fight. F6 switches it off and on.
+var cam = null
+var cam_tune = {}
+var camera_on = true
+var phrases = []                 # the chart's phrases (phrase_kit.gd)
+var ghost_tune = {}               # the ghost trail's tunables (ghost_kit.gd, user://ghost.json)
+var cam_kick = 0.0               # a hit or a connected parry shakes the camera a little; it fades
+
+# reactions, all in song time
+var hit_until = 0.0
+var hit_dir = "side"
+var stagger_until = 0.0
+var label_clear_at = 0.0
+var sfx = {}
+var meter = null
+var rhythm_total = 1.0           # rhythm units the enemy starts with
+var rhythm_left = 1.0
+var rhythm_meter = null
+var broken = false
+var broken_at = 0.0               # song time the rhythm broke, for the stagger animation
+var ended = false
+var result_at = 0.0
+var stats = {"parries": 0, "dodges": 0, "holds": 0, "hits": 0, "feints": 0}
+var score = BattleScore.new()    # grades, combo, points, timing per note (battle_score.gd)
+const TimingRing = preload("res://timing_ring.gd")
+var ring = null                  # when to press (timing_ring.gd)
+var hud = null                   # the HUD on its own layer (battle_hud.gd)
+var timing_sum = 0.0             # signed, ms (+ = late)
+var timing_abs = 0.0
+var timing_n = 0
+var cue_player = null            # plays the baked cue track alongside the song
+var cues_on = true
+var holding = null               # a hold note in progress: {"idx", "mode", "dir", "end", "credited"}
+var hold_outcome = {}            # attack index -> "parry" | "dodge" | "hit": how a hold was answered
+
+onready var music = $Music
+onready var enemy = $Enemy
+onready var player = $Player
+onready var ghost = $Ghost      # contact-pose ghost
+onready var label = $Label
+onready var timer = $Timer
+
+# the parts of the fight, each in its own script (they share the state above through `host`)
+var actors = null                # enemy / player rendering: frames, lunge, ghosts, marker, player animation
+var projectiles = null           # bullets, beams, sparks, hold bar
+var judge = null                 # input and judgement: parry, dodge, holds, rhythm, score
+var pauser = null                # the pause menu (Esc)
+
+
+func _ready():
+	var size = get_viewport_rect().size
+	offset = GameSettings.get_offset()
+	actors = BattleActors.new(self)
+	projectiles = BattleProjectiles.new(self)
+	judge = BattleJudge.new(self)
+	pauser = BattlePause.new()
+	pauser.setup(self)
+	add_child(pauser)
+
+	# the two fighters, loaded from their packages
+	enemy_pack = CharacterPack.new()
+	player_pack = CharacterPack.new()
+	if not enemy_pack.load_from(GameSettings.get_pick("enemy", ENEMY_PACK)):
+		push_error("Enemy character: " + enemy_pack.error)
+		set_process(false)
+		return
+	if not player_pack.load_from(GameSettings.get_pick("player", PLAYER_PACK)):
+		push_error("Player character: " + player_pack.error)
+		set_process(false)
+		return
+	e_tex = enemy_pack.textures
+	p_tex = player_pack.textures
+	ranged = (enemy_pack.style == "ranged")
+	telegraph = TELEGRAPH_OVERRIDE if TELEGRAPH_OVERRIDE > 0.0 else enemy_pack.telegraph
+	if not enemy_pack.muzzle.empty():
+		muzzle = enemy_pack.muzzle_for("left")      # mirrored if the pack faces the other way
+	p_cfg = {"idle_frames": player_pack.idle_frames, "idle_period": player_pack.idle_period,
+		"rec_frames": player_pack.rec_frames}
+
+	# anchor sprites at their feet (each package says where its feet are inside its frames)
+	enemy.centered = false
+	player.centered = false
+	ghost.centered = false
+	# fighters are mirrored here if they face the wrong way: the enemy looks left, the player right
+	player.offset = player_pack.sprite_offset_for("right")
+	enemy.offset = enemy_pack.sprite_offset_for("left")
+	player.flip_h = player_pack.wants_flip("right")
+	enemy.flip_h = enemy_pack.wants_flip("left")
+	ghost.offset = enemy.offset
+	ghost.flip_h = enemy.flip_h
+	choreo = ChoreoKit.load_tune()
+	cam_tune = CameraKit.load_tune()
+	camera_on = cam_tune.enabled
+	cam = Camera2D.new()
+	cam.name = "Camera"
+	cam.position = size * 0.5
+	add_child(cam)
+	cam.current = true
+	# the homes, pushed apart around the middle by the `spread` tunable so there is room to walk (1 = as it always was)
+	var mid_x = size.x * 0.5
+	var px = clamp(mid_x + (size.x * PLAYER_X - mid_x) * choreo.spread, size.x * 0.08, size.x * 0.92)
+	var ex = clamp(mid_x + (size.x * ENEMY_X - mid_x) * choreo.spread, size.x * 0.08, size.x * 0.92)
+	player.position = Vector2(px, size.y * GROUND_Y)
+	enemy.position = Vector2(ex, size.y * GROUND_Y)
+	enemy_home = enemy.position
+	player_home = player.position
+	enemy_stand = enemy_home
+	ghost.position = enemy.position
+
+	# melee enemies close the gap so the blow lands at striking range
+	var any_melee = false                       # a character can mix ranged and melee moves
+	for mid in enemy_pack.moves:
+		if not FightKit.move_is_ranged(enemy_pack.moves[mid], ranged):
+			any_melee = true
+	if any_melee:
+		lunge_dist = max(0.0, (enemy_home.x - player.position.x) - MELEE_REACH)
+
+	# ghosts are drawn behind the enemy and tinted by a shader
+	var tint_shader = load("res://silhouette_tint.shader")
+	ghost_tune = GhostKit.load_tune()
+	ghost.z_index = -1
+	ghost.visible = false
+	ghost.material = _make_tint_material(tint_shader)
+	actors.setup(tint_shader)
+
+	# chart + song
+	var song_file = GameSettings.get_pick("song", MAP_DIR + MAP_FILE)     # the select screen's pick
+	var from_recorder = song_file.get_extension() == "json"
+	var chart = null if from_recorder else ChartLoader.load_osu(song_file, MIN_GAP, START_AFTER)
+	attacks = ChartLoader.load_json(song_file) if from_recorder else chart.attacks
+	# phrases (phrase_kit.gd): the author's, from <map>.direction.json next to the chart, else detected; each note is tagged with its phrase's style
+	var pcfg = PhraseKit.load_config()
+	phrases = PhraseKit.for_chart(song_file, attacks, pcfg)
+	if pcfg.enabled:
+		attacks = PhraseKit.tagged(attacks, phrases)
+	music.stream = SongLibrary.load_audio(SongLibrary.audio_for(song_file) if from_recorder else song_file.get_base_dir() + "/" + chart.audio)
+	# or, from the tap recorder:
+	# attacks = ChartLoader.load_json("user://chart.json")
+	cfg = MoveKit.default_cfg(enemy_pack, lunge_dist)
+	cfg["loco"] = ChoreoKit.make_loco(enemy_pack, choreo)        # the walking / running speeds the planner moves at
+	cfg["styles"] = pcfg.styles
+	cfg["movement"] = preload("res://move_director.gd").load_settings(song_file)   # <map>.movement.json over user://movement.json
+	choreo["director"] = cfg.movement.enabled
+	cfg["instant"] = INSTANT_ATTACKS
+	# where the fighters meet: from their hitboxes (MoveKit.contact_close). Without the data in the characters the fixed MELEE_REACH above is used.
+	cfg["home_gap"] = enemy_home.x - player_home.x
+	cfg["p_front"] = player_pack.body_front
+	cfg["e_front"] = enemy_pack.body_front
+	cfg["p_reach"] = {"up": player_pack.strike_reach("up"), "side": player_pack.strike_reach("side"), "down": player_pack.strike_reach("down")}
+	cfg["telegraph"] = telegraph
+	cfg["travel"] = BULLET_TRAVEL
+	cfg["tele_min"] = TELE_MIN
+	cfg["fake_retract"] = FAKE_RETRACT
+	cfg["lunge_start"] = LUNGE_START
+	if IDLE_PERIOD > 0.0:
+		cfg["idle_period"] = IDLE_PERIOD
+		p_cfg["idle_period"] = IDLE_PERIOD
+	cfg["ghost_max"] = GHOST_MAX_ALPHA
+	cfg["delay_ghost"] = DELAY_GHOST_ALPHA
+	cfg["follow_ghost"] = FOLLOW_GHOST_ALPHA
+	cfg["next_ghost"] = NEXT_GHOST_ALPHA
+	cfg["combo_gap"] = COMBO_GAP
+	_prepare_attacks()
+
+	# the enemy's rhythm: enough for BREAK_RATIO of the attacks that can be parried
+	var parryable = 0.0
+	for a in attacks:
+		if not is_fake(a) and kind_of(a) != "dodge":
+			parryable += parry_weight(a)          # a hold note is worth more than a single parry
+	rhythm_total = max(1.0, parryable * BREAK_RATIO)
+	rhythm_left = rhythm_total
+	hud = BattleHud.new()
+	hud.setup(self)
+	add_child(hud)
+	ring = TimingRing.new()
+	ring.setup(self)
+	hud.add_child(ring)
+	hud.adopt_label(label)
+	if SHOW_RHYTHM_METER:
+		rhythm_meter = load("res://rhythm_meter.gd").new()
+		hud.mount_top(rhythm_meter)
+	music.connect("finished", self, "_on_song_finished")
+	_stop_looping(music.stream)                  # a looping song never "finishes", so the results would never show
+
+	# audio cues: baked into ONE track, so they are sample-accurate against the song. Always baked,
+	# so F5 can switch them on later even if they started off.
+	cues_on = GameSettings.get_cues()
+	if music.stream != null:
+		cue_player = AudioStreamPlayer.new()
+		cue_player.stream = AudioCues.new().bake(attacks, cfg, music.stream.get_length())
+		cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+		add_child(cue_player)
+
+	projectiles.setup()
+
+	# sound effects (put the .wav files in res://sfx/)
+	for n in ["parry", "whiff", "dodge", "hit"]:
+		var sp = AudioStreamPlayer.new()
+		sp.stream = load("res://sfx/%s.wav" % n)
+		sp.volume_db = sfx_db[n]
+		add_child(sp)
+		sfx[n] = sp
+
+	# hit-error meter
+	if SHOW_HIT_METER:
+		meter = load("res://hit_meter.gd").new()
+		meter.window_ms = WINDOW * 1000.0
+		hud.mount_bottom(meter)
+
+	timer.start()
+
+
+func _make_tint_material(shader):
+	var m = ShaderMaterial.new()
+	m.shader = shader
+	return m
+
+
+# Godot reports the audio position in chunks, and the latency terms can wobble, so the raw
+# value can occasionally step backwards. Never let the game clock do that.
+func song_time():
+	if _time_override >= 0.0:                    # test hook: tests set this to drive the clock by hand
+		return _time_override
+	var t = music.get_playback_position() \
+		+ AudioServer.get_time_since_last_mix() \
+		- AudioServer.get_output_latency() + offset
+	_last_time = max(t, _last_time)
+	return _last_time
+
+
+# When the enemy's strike pose appears. Ranged: the moment the gun fires, which is
+# BULLET_TRAVEL before the chart time. Melee: the chart time itself.
+# where this attack's shot leaves the enemy (relative to its feet): its move's own muzzle if it has one,
+# else the character's muzzle for the direction
+func muzzle_of(a):
+	var m = enemy_pack.move_muzzle(a.mv, "left")
+	if m != null:
+		return m
+	return muzzle[a.dir]
+
+
+# the moment this attack's shot leaves the muzzle (ranged) or the blow lands (melee)
+func fire_time(a):
+	return FightKit.fire_time(a, cfg)
+
+
+# seconds a shot takes to reach the player
+func travel():
+	return cfg.travel
+
+
+func anim_time(a):
+	return FightKit.anim_time(a, cfg)
+
+
+func is_fake(a):
+	return a.get("fake", false)
+
+
+# Works out how each attack's animation is laid out in time:
+#   tele : length of the wind-up (normally TELEGRAPH, squeezed when attacks are packed tightly)
+#   delay : extra seconds the enemy waits at the wind-up keyframe before striking (delayed strike)
+#   show : how long the strike (or a feint's pull-back) stays up, capped so quick follow-ups fit
+func _prepare_attacks():
+	attacks = MoveKit.prepare(attacks, enemy_pack, cfg)
+
+
+func _process(delta):
+	# countdown label while the timer is running
+	if not timer.is_stopped():
+		label.text = str(int(ceil(timer.time_left)))
+		return
+	var t = song_time()
+
+	# messages fade after MSG_TIME instead of staying forever
+	if label.text != "" and t > label_clear_at:
+		label.text = ""
+
+	# 1. judging: did the player let the current attack land? (a feint nobody fell for is fine)
+	judge.update_judging(t)
+
+	# 2. a hold note the player is in the middle of: is the key still down?
+	judge._update_holding(t)
+
+	# 3. ranged enemies fire a bullet at their firing moment (hold notes use a beam instead)
+	projectiles.fire_due(t)
+
+	# 4-7. what the enemy is doing, where both fighters stand and which frames they show.
+	# A hit freezes both pictures for a few milliseconds (hitstop); the song, the judging and the shots go on.
+	var st = last_state
+	if st == null or OS.get_ticks_msec() >= hitstop_until:
+		st = actors.update_enemy(t, delta)
+		actors._update_player(t)
+		last_state = st
+		actors.update_trails(true)
+		if hitstop_pending > 0:
+			hitstop_until = OS.get_ticks_msec() + hitstop_pending
+			hitstop_pending = 0
+	else:
+		actors.update_trails(false)
+
+	# the enemy fades as its rhythm runs out; once it breaks, the music fades and results follow
+	enemy.modulate = Color(1, 1, 1, lerp(1.0, ENEMY_MIN_ALPHA, 1.0 - rhythm_left / rhythm_total))
+	if broken and not ended:
+		music.volume_db = lerp(music.volume_db, -30.0, min(1.0, 1.2 * delta))
+		if t > result_at:
+			_show_results()
+
+	if not ended and not broken and _chart_done(t):
+		_show_results()
+
+	actors._update_ghosts(t, st)
+	actors._update_marker(st.phase)
+	_update_camera(t, delta)
+	projectiles._update_bullets(t)
+	projectiles._update_beams(t)
+	projectiles._update_sparks(t)
+	projectiles.draw_art(t)
+	projectiles._update_hold_bar(t)
+
+
+
+# Ask for a visual freeze of `ms` milliseconds (it starts once the frame with the hit pose has been drawn)
+func hitstop(ms):
+	if ms > 0:
+		hitstop_pending = max(hitstop_pending, int(ms))
+		cam_kick = max(cam_kick, float(ms) / 55.0)      # the camera feels the impact too
+
+
+# Frames the fight (camera_kit.gd): where the camera looks and how far in, from the chart and the clock, plus the kick of a hit.
+func _update_camera(t, delta):
+	if cam == null:
+		return
+	var bounds = Rect2(Vector2.ZERO, get_viewport_rect().size)
+	if not camera_on or ended:
+		CameraKit.apply_to_camera2d(cam, {"center": bounds.position + bounds.size * 0.5, "zoom": 1.0})
+		return
+	cam_kick = lerp(cam_kick, 0.0, min(1.0, 7.0 * delta))
+	var shot = CameraKit.add_kick(CameraKit.shot_at(attacks, t, cfg, cam_tune, motion), cam_kick, t, cam_tune)
+	var h = enemy_pack.height if enemy_pack.height > 0.0 else 160.0
+	CameraKit.apply_to_camera2d(cam, CameraKit.view(shot, player.position, enemy_stand, h, bounds, cam_tune))
+
+
+func kind_of(a):
+	return a.get("kind", "either")     # charts without a kind are "either"
+
+
+func attack_color(a):
+	if kind_of(a) == "dodge":
+		return dodge_color
+	return dir_colors[a.dir]
+
+
+func make_marker(a):
+	return FightKit.make_marker(a)
+
+
+func _bar(angle_deg, half_len, half_w):
+	var r = deg2rad(angle_deg)
+	var pts = PoolVector2Array()
+	for c in [Vector2(-half_len, -half_w), Vector2(half_len, -half_w),
+			Vector2(half_len, half_w), Vector2(-half_len, half_w)]:
+		pts.append(c.rotated(r))
+	return pts
+
+
+func show_msg(text, dur = MSG_TIME):
+	label.text = text
+	label_clear_at = song_time() + dur
+
+
+func play_sfx(n):
+	var sp = sfx[n]
+	sp.pitch_scale = 1.0 + rand_range(-SFX_PITCH_VARIATION, SFX_PITCH_VARIATION)
+	sp.play()
+
+
+# ---- input / outcomes -------------------------------------------------------
+
+
+func _unhandled_input(event):
+	if ended:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.scancode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_R]:
+				get_tree().reload_current_scene()
+			elif event.scancode == KEY_ESCAPE:
+				get_tree().change_scene(MENU_SCENE)
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.scancode == KEY_F3 and meter:
+			meter.visible = not meter.visible
+		elif event.scancode == KEY_ESCAPE:
+			if pauser != null:
+				pauser.open_menu()
+			else:
+				get_tree().change_scene(MENU_SCENE)
+		elif event.scancode == KEY_F4:
+			get_tree().change_scene(CALIBRATION_SCENE)
+		elif event.scancode == KEY_F5 and cue_player:
+			cues_on = not cues_on
+			cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+			GameSettings.set_cues(cues_on)
+			show_msg("CUES ON" if cues_on else "CUES OFF")
+		elif event.scancode == KEY_F6:
+			camera_on = not camera_on
+			show_msg("CAMERA ON" if camera_on else "CAMERA OFF")
+	if event.is_action_pressed(DODGE_ACTION) and not event.is_echo():
+		judge.try_dodge()
+		return
+	for action in keys:
+		if event.is_action_pressed(action) and not event.is_echo():
+			judge.try_parry(keys[action])
+			return
+
+
+func _on_Timer_timeout():
+	music.play()
+	if cue_player:
+		cue_player.play()                       # same frame as the song, so they stay in step
+	show_msg("GO!", 1.0)
+
+
+# ---- enemy rhythm / ending ------------------------------------------------------
+
+
+# Godot imports songs with Loop on
+func _stop_looping(stream):
+	if stream is AudioStreamSample:
+		stream.loop_mode = AudioStreamSample.LOOP_DISABLED
+	elif stream != null:
+		stream.set("loop", false)
+
+
+# every note has been answered and the last one is RESULTS_AFTER seconds behind: don't wait for the rest of the song
+func _chart_done(t):
+	if attacks.empty() or input_i < attacks.size() or holding != null:
+		return false
+	var last = attacks[attacks.size() - 1]
+	return t > last.t + FightKit.hold_len(last) + RESULTS_AFTER
+
+
+func _on_song_finished():
+	if not ended:
+		_show_results()
+
+
+func _signed(ms):
+	return ("+" if ms >= 0 else "") + str(int(round(ms)))
+
+
+func _show_results():
+	ended = true
+	BattleResults.show(self)
+
+
+# ---- hold notes ---------------------------------------------------------------------
+# The press at "t" starts the hold (judged like any other press). From then on the key must STAY
+# down until the attack ends: let go early and the rest of it lands (DROPPED!). Holding through
+# the last HOLD_END_WINDOW counts as success; you can let go any time after that.
+
+
+# how much of the enemy's rhythm a parry of this attack is worth
+func parry_weight(a):
+	return 1.0 + FightKit.hold_len(a) * HOLD_WEIGHT_PER_SEC
+
+
+# ---- the parts (compatibility: the names tests and tools have always called) -----------------------
+
+func set_player(pose, hold, t):
+	actors.set_player(pose, hold, t)
+
+
+func hold_player(pose, hold, t):
+	actors.hold_player(pose, hold, t)
+
+
+func _update_player(t):
+	actors._update_player(t)
+
+
+func try_parry(dir):
+	judge.try_parry(dir)
+
+
+func try_dodge():
+	judge.try_dodge()

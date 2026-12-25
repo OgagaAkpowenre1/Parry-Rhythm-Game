@@ -1,0 +1,95 @@
+{
+	"version": 1,
+	"phrases": [
+		{
+			"from": 0,
+			"to": 6.089,
+			"style": "pressure"
+		},
+		{
+			"from": 6.089,
+			"to": 20.275,
+			"style": "duel"
+		},
+		{
+			"from": 20.275,
+			"to": 24.206,
+			"style": "pressure"
+		},
+		{
+			"from": 24.206,
+			"to": 27.663,
+			"style": "finisher"
+		},
+		{
+			"from": 27.663,
+			"to": 31.256,
+			"style": "duel"
+		},
+		{
+			"from": 31.256,
+			"to": 34.764,
+			"style": "duel"
+		},
+		{
+			"from": 34.764,
+			"to": 38.02,
+			"style": "duel"
+		},
+		{
+			"from": 38.02,
+			"to": 48.283,
+			"style": "flurry"
+		},
+		{
+			"from": 48.283,
+			"to": 51.36,
+			"style": "duel"
+		},
+		{
+			"from": 51.36,
+			"to": 58.548,
+			"style": "pressure"
+		},
+		{
+			"from": 58.548,
+			"to": 66.971,
+			"style": "flurry"
+		},
+		{
+			"from": 66.971,
+			"to": 74.914,
+			"style": "duel"
+		},
+		{
+			"from": 74.914,
+			"to": 77.761,
+			"style": "duel"
+		},
+		{
+			"from": 77.761,
+			"to": 80.723,
+			"style": "duel"
+		},
+		{
+			"from": 80.723,
+			"to": 85.2,
+			"style": "pressure"
+		},
+		{
+			"from": 85.2,
+			"to": 95.511,
+			"style": "pressure"
+		},
+		{
+			"from": 95.511,
+			"to": 114.75,
+			"style": "duel"
+		},
+		{
+			"from": 114.75,
+			"to": 1000000000,
+			"style": "duel"
+		}
+	]
+}

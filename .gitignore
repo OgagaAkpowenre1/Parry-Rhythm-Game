@@ -1,0 +1,18 @@
+#Godot 3.x specific ignores
+.import/
+export.cfg
+export_presets.cfg
+*.import
+
+#System/editor noise
+*.translation
+.mono/
+data_*/
+mono_crash.*.log
+
+#Assets
+characters/
+fighters/
+sfx/
+tests/
+songs/	

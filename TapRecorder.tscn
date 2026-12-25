@@ -1,16 +1,12 @@
-[gd_scene load_steps=5 format=2]
+[gd_scene load_steps=3 format=2]
 
 [ext_resource path="res://tap_recorder.gd" type="Script" id=1]
-[ext_resource path="res://songs/test/audio.mp3" type="AudioStream" id=2]
 [ext_resource path="res://Timeline.gd" type="Script" id=3]
-[ext_resource path="res://songs/ec/audio.mp3" type="AudioStream" id=4]
 
 [node name="TapRecorder" type="Node"]
 script = ExtResource( 1 )
-song = ExtResource( 4 )
 
 [node name="Music" type="AudioStreamPlayer" parent="."]
-stream = ExtResource( 2 )
 
 [node name="Label" type="Label" parent="."]
 margin_right = 40.0
@@ -44,3 +40,23 @@ margin_bottom = 80.0
 [node name="InfoLabel" type="Label" parent="UI"]
 margin_right = 40.0
 margin_bottom = 14.0
+
+[node name="Nav" type="CanvasLayer" parent="."]
+layer = 5
+
+[node name="Row" type="HBoxContainer" parent="Nav"]
+margin_left = 8.0
+margin_top = 108.0
+margin_right = 330.0
+margin_bottom = 140.0
+
+[node name="Back" type="Button" parent="Nav/Row"]
+focus_mode = 0
+text = "< Back"
+
+[node name="Finished" type="CheckButton" parent="Nav/Row"]
+focus_mode = 0
+text = "Chart finished"
+
+[connection signal="pressed" from="Nav/Row/Back" to="." method="_on_back"]
+[connection signal="toggled" from="Nav/Row/Finished" to="." method="_on_finished_toggled"]

@@ -138,7 +138,7 @@ static func load_osu(path, min_gap = 0.9, start_after = 1.5, kind_mode = "random
 				natural = _slider_seconds(float(int(p[2])), int(p[6]), float(p[7]), timing, slider_mult)
 
 			notes.append({"t": t, "x": int(p[0]), "y": int(p[1]), "dir": "side",
-				"sound": int(p[4]), "type": type, "kind": "either",
+				"sound": int(p[4]), "type": type, "kind": "either", "variant": _sample_variant(p, type),
 				"natural": natural, "delay": 0.0, "hold": 0.0, "fake": false})
 			last_t = t
 	f.close()
@@ -169,8 +169,10 @@ static func load_osu(path, min_gap = 0.9, start_after = 1.5, kind_mode = "random
 			fakes += 1
 		if i > 0 and n.t - notes[i - 1].t < min_gap:
 			doubles += 1
-		result.attacks.append({"t": n.t, "dir": n.dir, "kind": n.kind,
-			"delay": n.delay, "hold": n.hold, "fake": n.fake})
+		var entry = {"t": n.t, "dir": n.dir, "kind": n.kind, "delay": n.delay, "hold": n.hold, "fake": n.fake}
+		if n.variant > 0:
+			entry["variant"] = n.variant          # which variant of the move (and of the player's response) this note asks for
+		result.attacks.append(entry)
 	print("ChartLoader: %d notes -> up %d / down %d / side %d  |  either %d / parry-only %d / dodge-only %d" %
 		[notes.size(), counts.up, counts.down, counts.side,
 		kinds.either, kinds.parry, kinds.dodge])
@@ -308,6 +310,28 @@ static func _assign_dirs(notes):
 			n.dir = "down"
 		else:
 			n.dir = "side"
+
+
+# Which variant a hit object asks for, from its SAMPLE SET (the osu! editor lets you set it per object: normal, soft
+# or drum). Normal, or nothing set, is the default (0); soft is the second variant (1); drum the third (2). The hit
+# sound bits (whistle / finish / clap) are not used: the "hitsound" kind mode already gives them a meaning.
+static func _sample_set(p, type):
+	var extras = ""
+	if type & 128:                                        # mania hold: ...,endTime:normalSet:additionSet:...
+		var rest = str(p[5]) if p.size() > 5 else ""
+		var cut = rest.find(":")
+		extras = rest.substr(cut + 1) if cut >= 0 else ""
+	elif type & 2:                                        # slider: hitSample is the 11th field
+		extras = str(p[10]) if p.size() > 10 else ""
+	else:                                                 # circle: the 6th
+		extras = str(p[5]) if p.size() > 5 else ""
+	var first = extras.split(":")[0].strip_edges()
+	return int(first) if first.is_valid_integer() else 0
+
+
+static func _sample_variant(p, type):
+	var set = _sample_set(p, type)
+	return set - 1 if set >= 2 else 0
 
 
 # Loads a chart saved by tap_recorder.gd (returns the list of attacks directly).
