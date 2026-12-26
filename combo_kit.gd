@@ -20,13 +20,14 @@ extends Reference
 #
 # Pure: build() and pose_at() never touch the scene. ComboKit -> ChoreoKit, MugenBuilder. Nothing calls ComboKit but the combo window.
 
+const ComboTime = preload("res://combo_time.gd")
 const MAX_CLIPS = 60
 const WAIT_DEFAULT = 0.4
 const LOOP_DEFAULT = 0.8          # how long a looping movement (a walk, a run, the stance) plays when added
 
 
 static func new_clip(kind = "frames"):
-	return {"kind": kind, "label": "", "role": "", "action": 0, "from": 0, "to": 0, "speed": 1.0, "dur": 0.0, "end": "hold", "dx": 0.0,
+	return {"kind": kind, "label": "", "role": "", "move": "", "dir": "", "action": 0, "from": 0, "to": 0, "speed": 1.0, "dur": 0.0, "end": "hold", "dx": 0.0,
 			"air": {}, "parts": {}, "anti": 0}
 
 
@@ -35,76 +36,33 @@ static func new_combo():
 
 
 static func _frames_of(src, clip):
-	var a = src.action(clip["action"])
-	if a == null or a.frames.empty():
-		return null
-	return a
+	return ComboTime.frames_of(src, clip)
 
 
-# the first and last frame (clamped into the action)
 static func _range(a, clip):
-	var n = a.frames.size()
-	var lo = int(clamp(int(clip["from"]), 0, n - 1))
-	var hi = int(clamp(int(clip["to"]) if int(clip["to"]) >= 0 else n - 1, lo, n - 1))
-	return [lo, hi]
+	return ComboTime.range_of(a, clip)
 
 
 # seconds the clip's frames take at its speed, before dur stretches or squeezes them
 static func natural_seconds(src, clip, hold_seconds = 0.2):
-	if clip["kind"] == "wait":
-		return 0.0
-	var a = _frames_of(src, clip)
-	if a == null:
-		return 0.05
-	var r = _range(a, clip)
-	var t = 0.0
-	for i in range(r[0], r[1] + 1):
-		t += src.frame_seconds(a.frames[i], hold_seconds)
-	return max(t / max(float(clip["speed"]), 0.05), 0.04)
+	return ComboTime.natural_seconds(src, clip, hold_seconds)
 
 
 static func clip_seconds(src, clip, hold_seconds = 0.2):
-	if float(clip["dur"]) > 0.0:
-		return float(clip["dur"])
-	if clip["kind"] == "wait":
-		return WAIT_DEFAULT
-	return natural_seconds(src, clip, hold_seconds)
+	return ComboTime.clip_seconds(src, clip, hold_seconds)
 
 
 # The clips laid end to end. {"segments": [{"i", "t0", "t1", "x0", "x1", "nat", "dur"}], "total", "end_x", "hold_seconds"}
 static func build(src, clips, hold_seconds = 0.2):
-	var segs = []
-	var t = 0.0
-	var x = 0.0
-	for i in range(clips.size()):
-		var c = clips[i]
-		var nat = natural_seconds(src, c, hold_seconds)
-		var dur = clip_seconds(src, c, hold_seconds)
-		segs.append({"i": i, "t0": t, "t1": t + dur, "x0": x, "x1": x + float(c["dx"]), "nat": nat, "dur": dur})
-		t += dur
-		x += float(c["dx"])
-	return {"segments": segs, "total": t, "end_x": x, "hold_seconds": hold_seconds}
+	return ComboTime.build(src, clips, hold_seconds)
 
 
 static func segment_at(tl, t):
-	var segs = tl["segments"]
-	for s in segs:
-		if t >= s["t0"] and t < s["t1"]:
-			return s
-	return segs[segs.size() - 1] if not segs.empty() else null
+	return ComboTime.segment_at(tl, t)
 
 
-# the position inside the clip's frame range (2.5 = halfway through the third frame) for a time `local` seconds into the NATURAL playing
 static func _frame_pos(src, clip, a, local, hold_seconds):
-	var r = _range(a, clip)
-	var sp = max(float(clip["speed"]), 0.05)
-	var acc = 0.0
-	for i in range(r[0], r[1] + 1):
-		var d = src.frame_seconds(a.frames[i], hold_seconds) / sp
-		if local < acc + d or i == r[1]:
-			return float(i - r[0]) + clamp((local - acc) / max(d, 0.0001), 0.0, 0.9999)
-		acc += d
-	return 0.0
+	return ComboTime.frame_pos(src, clip, a, local, hold_seconds)
 
 
 # what the fighter shows, where it stands and how high it is at time t:
@@ -222,6 +180,8 @@ static func clip_for_attack(src, mapping, entry):
 	var a = src.action(aid)
 	c["action"] = aid
 	c["label"] = str(entry.get("name", "action %s" % str(aid))) + " (" + str(entry.get("dir", "")) + ")"
+	c["move"] = str(entry.get("name", ""))                 # the built move this clip is, and its direction (the combo the character carries needs both)
+	c["dir"] = str(entry.get("dir", ""))
 	c["from"] = 0
 	c["to"] = a.frames.size() - 1 if a != null else 0
 	c["end"] = "hold"

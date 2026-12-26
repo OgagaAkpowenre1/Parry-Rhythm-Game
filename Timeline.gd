@@ -79,6 +79,7 @@ const MARQUEE_MIN = 4.0
 export(Font) var ui_font            # optional: a font for the ruler, labels and legend
 var phrases = []                    # PhraseKit phrases ({"from", "to", "style"}), drawn as a band under the ruler; the recorder sets them
 var phrase_colors = {}              # style name -> Color (the recorder sets them from PhraseKit)
+var legend_lift = 0.0                # room the recorder needs between the timeline and the marker key (its event lane)
 export var show_legend = true       # the marker key, in a strip just above the timeline
 var _mouse: Vector2 = Vector2(-1, -1)
 var _hover_index: int = -1
@@ -499,6 +500,26 @@ func _draw():
 		elif i == _hover_index:
 			draw_arc(Vector2(marker_x, marker_y), r + 4.0, 0.0, TAU, 24, Color(1, 1, 1, 0.6), 1.5, true)
 
+	# 5b. Chains: a bracket under the notes of a chain (the enemy stays in range from the first to the last)
+	var ci = 0
+	while ci < taps.size():
+		var chid = str(taps[ci].get("chain", ""))
+		if chid == "":
+			ci += 1
+			continue
+		var cj = ci
+		while cj + 1 < taps.size() and str(taps[cj + 1].get("chain", "")) == chid:
+			cj += 1
+		if cj > ci:
+			var xa = center_x + (taps[ci].t - current_time) * pixels_per_second
+			var xb = center_x + (taps[cj].t - current_time) * pixels_per_second
+			if xb >= -20.0 and xa <= w + 20.0:
+				var cc = Color(0.5, 0.9, 1.0, 0.8)
+				draw_line(Vector2(xa, h - 8.0), Vector2(xb, h - 8.0), cc, 2.0)
+				draw_line(Vector2(xa, h - 13.0), Vector2(xa, h - 8.0), cc, 2.0)
+				draw_line(Vector2(xb, h - 13.0), Vector2(xb, h - 8.0), cc, 2.0)
+		ci = cj + 1
+
 	# 6. Cursor hairline
 	var mouse_on_lanes = _mouse.x >= 0.0 and _mouse.y > OV_H
 	if mouse_on_lanes:
@@ -637,7 +658,7 @@ class LegendBar extends Control:
 		if target == null:
 			return
 		rect_size = Vector2(W, H)
-		rect_position = Vector2(target.rect_position.x + target.rect_size.x - W, target.rect_position.y - H - GAP)
+		rect_position = Vector2(target.rect_position.x + target.rect_size.x - W, target.rect_position.y - H - GAP - target.legend_lift)
 		visible = target.is_visible_in_tree()
 		update()
 

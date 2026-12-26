@@ -22,9 +22,19 @@ onready var song_info = $Centre/Box/Cols/SongCol/Info
 onready var start_btn = $Centre/Box/Start
 onready var note_label = $Centre/Box/Note
 var show_drafts = false
+var best_label
+var auto_check
 
 
 func _ready():
+	best_label = Label.new()                     # the saved score of this song with these two, just above Fight
+	best_label.align = Label.ALIGN_CENTER
+	$Centre/Box.add_child(best_label)
+	$Centre/Box.move_child(best_label, start_btn.get_index())
+	auto_check = CheckBox.new()
+	auto_check.text = "Watch a perfect fighter (autoplay, not saved)"
+	auto_check.pressed = Engine.has_meta("autoplay") and bool(Engine.get_meta("autoplay"))
+	$Centre/Box/Row.add_child(auto_check)
 	for fi in SongLibrary.fighters():
 		if "player" in fi["roles"]:
 			players.append(fi)
@@ -72,6 +82,10 @@ func _on_imported(_dir):
 	$Centre/Box/Row/Drafts.pressed = true      # a new song has no chart yet
 	_fill_songs()
 	_refresh()
+
+
+func _on_settings():
+	$SettingsDialog.popup_centered()
 
 
 func _back():
@@ -126,6 +140,24 @@ func _refresh():
 	else:
 		note_label.text = "Nothing to choose for: " + PoolStringArray(missing).join("; ")
 	start_btn.disabled = not missing.empty()
+	best_label.text = "" if not missing.empty() else best_text(s["osu"], e["json"], p["json"])
+
+
+static func best_text(song, enemy, player):
+	var book = BattleScore.load_book()
+	var entry = book.get(BattleScore.book_key(song, enemy, player), null)
+	var text = "Not played yet with these two"
+	if entry != null and entry.get("best", null) != null:
+		var b = entry["best"]
+		text = "Best: %d   %s   %.1f%%   max combo %d   (%d plays)" % [int(b.points), str(b.grade), float(b.accuracy) * 100.0,
+				int(b.max_combo), int(entry.get("plays", 1))]
+	var top = 0
+	for key in book:
+		if key.begins_with(song + "|") and book[key].get("best", null) != null:
+			top = int(max(top, int(book[key].best.points)))
+	if top > 0:
+		text += "\nHighest on this song with any fighters: %d" % top
+	return text
 
 
 func _start():
@@ -134,6 +166,7 @@ func _start():
 	var p = _selected(player_list, players)
 	if s == null or s["osu"] == "" or e == null or p == null:
 		return
+	Engine.set_meta("autoplay", auto_check.pressed)
 	GameSettings.set_pick("song", s["osu"])
 	GameSettings.set_pick("enemy", e["json"])
 	GameSettings.set_pick("player", p["json"])
@@ -141,6 +174,8 @@ func _start():
 
 
 func _unhandled_input(event):
+	if $SettingsDialog.visible:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.scancode in [KEY_ENTER, KEY_KP_ENTER]:
 			_start()

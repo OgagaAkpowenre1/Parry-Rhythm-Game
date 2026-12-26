@@ -10,7 +10,30 @@ var songs = []
 
 
 func _ready():
+	_fill_fighters($Centre/Box/Fighters/Enemy, "enemy", "rec_enemy")
+	_fill_fighters($Centre/Box/Fighters/You, "player", "rec_player")
 	_fill("")
+
+
+# the preview's fighters; starts on the last choice here, else the last fight's
+func _fill_fighters(opt, role, key):
+	var want = GameSettings.get_pick(key, GameSettings.get_pick(role, ""))
+	for fi in SongLibrary.fighters():
+		if not role in fi["roles"]:
+			continue
+		opt.add_item(SongLibrary.fighter_label(fi))
+		opt.set_item_metadata(opt.get_item_count() - 1, fi["json"])
+		if fi["json"] == want:
+			opt.select(opt.get_item_count() - 1)
+	if opt.get_item_count() == 0:
+		opt.add_item("(none built: use the Mapper)")
+		opt.disabled = true
+
+
+func _save_fighters():
+	for pair in [[$Centre/Box/Fighters/Enemy, "rec_enemy"], [$Centre/Box/Fighters/You, "rec_player"]]:
+		if not pair[0].disabled:
+			GameSettings.set_pick(pair[1], pair[0].get_selected_metadata())
 
 
 func _fill(dir, chart = 0):
@@ -72,6 +95,7 @@ func _free_path(dir, wanted):
 
 
 func _record(path):
+	_save_fighters()
 	Engine.set_meta("recorder_chart", path)
 	get_tree().change_scene("res://TapRecorder.tscn")
 

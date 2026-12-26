@@ -32,6 +32,20 @@ size_flags_vertical = 3
 [node name="NewName" type="LineEdit" parent="Centre/Box"]
 placeholder_text = "Name for a new chart (optional)"
 
+[node name="Fighters" type="HBoxContainer" parent="Centre/Box"]
+
+[node name="EnemyLabel" type="Label" parent="Centre/Box/Fighters"]
+text = "Enemy"
+
+[node name="Enemy" type="OptionButton" parent="Centre/Box/Fighters"]
+size_flags_horizontal = 3
+
+[node name="YouLabel" type="Label" parent="Centre/Box/Fighters"]
+text = "You"
+
+[node name="You" type="OptionButton" parent="Centre/Box/Fighters"]
+size_flags_horizontal = 3
+
 [node name="Row" type="HBoxContainer" parent="Centre/Box"]
 
 [node name="Back" type="Button" parent="Centre/Box/Row"]

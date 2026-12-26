@@ -53,6 +53,8 @@ func _init():
 
 func bake(entries, cfg, song_length):
 	var events = []
+	var count_in = cfg.get("count_in", true)          # the two lead-in ticks
+	var beats = cfg.get("beat_sounds", true)          # the sounds on the beat, holds and delays
 	var flurry = cfg.get("flurry_hz", 7.0)
 	var last_end = -100.0
 	for a in entries:
@@ -61,10 +63,12 @@ func bake(entries, cfg, song_length):
 		var fake = FightKit.is_fake(a)
 		var length = FightKit.hold_len(a)
 
-		if a.t - last_end >= RUN_GAP:
+		if count_in and a.t - last_end >= RUN_GAP:
 			for off in LEAD_OFFSETS:
 				_add(events, a.t - off, _voice(d, kind, fake, "lead"))
 		last_end = a.t + length
+		if not beats:
+			continue
 		if length > 0.0:
 			_add(events, a.t, _hold_tone(d, kind, length, cfg.ranged, flurry))
 			_add(events, a.t + length, _voice(d, kind, false, "release"))

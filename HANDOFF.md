@@ -219,3 +219,8 @@ Full notes: `CINEMATIC_PASS_NOTES.md`. In short:
 - **Combo preview** (mapper, "Combos" button / Tools menu): `combo_kit.gd` (pure) + `combo_preview.gd` (window). A combo is a list of clips (a mapped attack, an assigned movement / pose role, any frames of any action, or a pause) played end to end with the imported art, each with its own speed, length, distance moved and optional leap; saved in `mapping.json` under `combos`.
 - **Recorder selection**: drag a box over notes to select several (Shift / Ctrl adds, Ctrl+click toggles, Ctrl+A all); kind, direction, hold, delay, nudge and delete apply to all of them. Phrase length: select notes and press `;` to make them a phrase, or drag a phrase's edge on its coloured band. NOTE: a plain left-drag on the lanes no longer scrubs (it draws the selection box); scrub by dragging the ruler strip, the overview strip, or with the middle mouse button.
 
+
+## Assist levels, settings, counter attacks
+`settings_dialog.gd` / `SettingsDialog.tscn`; `glint.gd` (ring off); `TimingRing.approach_alpha`; `BattleScore.assist_bonus`; `AudioCues` reads `cfg.count_in` / `cfg.beat_sounds`.
+Counters: `CharacterPack.counter_move` + `BattleActors.play_attack / hold_attack` (pose "atk:<move id>"). Recorder fighters: GameSettings picks `rec_enemy` / `rec_player`.
+`calibration.gd` was missing from the zip this pass was made from.

@@ -3,28 +3,30 @@
 	"attacks": [
 		{
 			"t": 0.992,
-			"dir": "down",
-			"kind": "dodge",
+			"dir": "up",
+			"kind": "either",
 			"fake": false,
 			"delay": 0,
 			"hold": 0,
-			"move": "down_3"
+			"move": "up_7"
 		},
 		{
-			"t": 1.76,
-			"dir": "up",
+			"t": 2.776,
+			"dir": "down",
 			"kind": "either",
-			"fake": false,
 			"delay": 0,
-			"hold": 0
+			"hold": 0,
+			"fake": false,
+			"move": "down_1"
 		},
 		{
-			"t": 3.001,
-			"dir": "up",
+			"t": 3.31,
+			"dir": "down",
 			"kind": "either",
-			"fake": false,
 			"delay": 0,
-			"hold": 0
+			"hold": 0,
+			"fake": false,
+			"move": "down_4"
 		},
 		{
 			"t": 3.999,
@@ -85,7 +87,7 @@
 		{
 			"t": 12.309,
 			"dir": "up",
-			"kind": "either",
+			"kind": "dodge",
 			"fake": false,
 			"delay": 0,
 			"hold": 0

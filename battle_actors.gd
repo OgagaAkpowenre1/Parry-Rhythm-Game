@@ -11,10 +11,39 @@ var trail = []                   # the ghost trail (ghost_kit.gd): copies of the
 var follow_ghost = null          # previews the next attack when it follows closely
 var marker = null                # the kind marker over the enemy's head
 var marker_key = ""
+# ======== PUSH TUNING: change these. Ground is a share of the enemy's height and STAYS; knock is a jolt that springs back ========
+const COUNTER_GROUND = 0.3       # ground each counter hit wins
+const FINISH_GROUND = 0.7        # ground the finisher wins
+const COUNTER_KNOCK = 2.0        # jolt of a counter hit
+const FINISH_KNOCK = 3.0         # jolt of the finisher
+const LOSE_GROUND = 0.25         # ground you lose for a parry at the very edge of the timing window (perfect = 0)
+const HIT_GROUND = 0.35          # ground you lose when a blow lands
+const BARRAGE_NOTES = 4          # attacks a cornered enemy turns into dodge-only ones
+# =====================================================================================================================
+
+const Keep = preload("res://dodge_keep.gd")
+# the ground your counters have won: the enemy is driven back and you step in after it. It stays.
+var drive_from = 0.0
+var drive_to = 0.0
+var drive_t = -1.0e9
+const DRIVE_TIME = 0.14
+const DRIVE_FOLLOW = 0.18        # you follow this long after
+var keep = null                 # after a dodge (dodge_keep.gd)
+var keep_idx = -1               # the note that was dodged
+var keep_off = {}               # where the choreography had both fighters at the dodge
 var player_pose = "idle"         # what the player is doing: "strike_up", "dodge_side", "hit_down" ...
 var player_start = -999.0
 var player_hold = 0.0
 var player_held_until = 0.0          # song time a held key keeps its animation up until (0 = not held)
+
+# a counter plays one of the player's own ATTACKS (pose "atk:<move id>"), from its strike on: an input has no wind-up
+const COUNTER_MIN = 0.25
+const COUNTER_MAX = 0.7
+var counter_n = 0               # counters so far: the direction's attacks take turns
+var attack_idx = -1             # the note the current attack answers
+var attack_frames = []          # its contact then recovery frames [{"f", "d"}]
+var attack_contact = 0.0        # seconds of contact frames
+var attack_speed = 1.0
 
 
 func _init(h):
@@ -96,7 +125,7 @@ func exchange(idx, loser, t, contact = true, counter = false, finish = false):
 	var force = 1.0
 	if loser == "enemy":
 		full = counter or gap > HIT_ANIM_GAP
-		force = 2.0 if finish else (1.4 if counter else (1.0 if full else 0.4))      # a clash barely moves it
+		force = FINISH_KNOCK if finish else (COUNTER_KNOCK if counter else (1.0 if full else 0.4))      # a clash barely moves it
 	if contact:
 		var t1 = t + min(gap, PUSH_MAX_TIME)
 		var room = t1 - t
@@ -163,6 +192,146 @@ func _thin_trail(samples, t):
 # Steps 4-6 of the frame: what the enemy is doing (MoveKit, shared with the editor preview), where it
 # stands (lunge in, tremble, knockback after a parry) and which frame it shows.
 # Returns the MoveKit state, which the ghosts and the marker are drawn from.
+# note `idx` was dodged (a held one: it is over): stay out, and let the enemy come after you
+func dodge_keep(idx, t):
+	var a = host.attacks[idx]
+	var total = 1.0
+	var dist = ChoreoKit.dodge_motion(host.player_pack, "dodge_" + a.dir, total * 0.5, total).x
+	var held = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total()).x
+	var now = Keep.at(keep, t)
+	var left = max(now.p - now.e, 0.0)          # what the enemy had not yet followed of the last dodge
+	drive_from -= now.e                          # ... and what it had is ground already
+	drive_to -= now.e
+	var room = max(drive_at(t) - ground_min(), 0.0)          # your own wall
+	var target = max(min(left + dist, room), held)
+	var t_next = host.attacks[idx + 1].t if idx + 1 < host.attacks.size() else -1.0
+	if host.input_i == idx:                      # a whiffed dodge: that note is still coming
+		t_next = a.t
+	var live = _live_off()
+	keep = Keep.plan(t, max(left, held), 0.0, 0.0, t_next, true)
+	keep.p = target
+	keep.e1 = target                             # the enemy follows the whole way, ranged ones too: the gap ends up as before
+	keep_idx = idx
+	keep_off = live
+
+
+# the choreography's offsets as they are on screen now (still partly frozen if an earlier dodge is being closed)
+func _live_off():
+	var m = host.motion
+	return {"enemy": m.get("enemy", 0.0), "player": m.get("player", 0.0)}
+
+
+func drive_at(T, lag = 0.0):
+	return lerp(drive_from, drive_to, smoothstep(0.0, 1.0, (T - drive_t - lag) / DRIVE_TIME))
+
+
+# how far the ground can move: + pins the enemy against the right wall, - you against the left
+func ground_max():
+	return max(host.get_viewport_rect().size.x * 0.92 - host.enemy_home.x, 0.0)
+
+
+func ground_min():
+	return -max(host.player_home.x - host.get_viewport_rect().size.x * 0.08, 0.0)
+
+
+func ground_move(px, t):
+	drive_from = drive_at(t)
+	if px >= 0.0:
+		drive_to = min(drive_from + px, max(ground_max(), drive_from))
+	else:
+		drive_to = max(drive_from + px, min(ground_min(), drive_from))
+	drive_t = t
+
+
+func _enemy_h():
+	return host.enemy_pack.height if host.enemy_pack.height > 0.0 else 160.0
+
+
+func counter_push(t, finish):
+	ground_move(_enemy_h() * (FINISH_GROUND if finish else COUNTER_GROUND), t)
+
+
+func lose_ground(share, t):
+	if host.pinning:
+		ground_move(-_enemy_h() * share, t)
+
+
+func cornered():
+	return ground_max() - drive_to < _enemy_h() * 0.25
+
+
+var barrage_done = false         # one barrage each time the enemy is cornered
+
+
+# a cornered enemy fights its way out, even in the middle of your counter: the next few attacks can only be dodged, and every dodge gives ground
+func _barrage(t):
+	if not host.pinning or host.broken:
+		return
+	if ground_max() - drive_to > _enemy_h() * 0.8:
+		barrage_done = false
+	if barrage_done or not cornered() or host.holding != null:
+		return
+	var changed = 0
+	for i in range(host.input_i, host.attacks.size()):
+		var a = host.attacks[i]
+		if a.t < t + 1.0 or host.is_fake(a) or FightKit.hold_len(a) > 0.0:
+			continue
+		a["kind"] = "dodge"
+		a["barrage"] = true
+		changed += 1
+		if changed >= BARRAGE_NOTES:
+			break
+	if changed > 0:
+		barrage_done = true
+		host.show_msg("CORNERED!  DODGE!")
+
+
+# a finished dodge becomes plain ground: nobody drifts back
+func _settle(t):
+	if keep == null:
+		return
+	var end = max(keep.c1, keep.t + Keep.OUT)
+	if t < end:
+		return
+	var e = Keep.at(keep, end).e
+	drive_from -= e
+	drive_to -= e
+	keep = null
+
+
+# without pinning: against the wall, both walk back toward the middle during the enemy's turn
+func _ease_drive(t, delta):
+	if host.pinning:
+		return
+	var room = ground_max() - drive_to
+	if room < _enemy_h() * 0.5 and drive_to > 0.0 and t > drive_t + 1.5 and not host.judge.in_counter(host.input_i):
+		var back = min(_enemy_h() * 0.35 * delta, drive_to)
+		drive_to -= back
+		drive_from = drive_to
+
+
+# px the enemy has followed the player at time T
+func followed(T):
+	return Keep.at(keep, T).e
+
+
+# the enemy's picture while it cuts its attack short and dashes in, or null
+func _chase_texture(t, st):
+	if keep == null or t < keep.t + Keep.CUT or t >= keep.c1:
+		return null
+	if not (st.phase == "idle" or st.i == keep_idx):
+		return null                                   # the next attack has begun: it shows
+	if t >= keep.c0 and keep.e1 > keep.e0 + 1.0:
+		for role in ["dash_in", "run", "walk_fwd"]:
+			var id = host.enemy_pack.role_anim(role)
+			if id != "":
+				var speed = max(host.enemy_pack.anim_length(id) / max(keep.c1 - keep.c0, 0.05), 1.0) if role == "dash_in" else 1.0
+				var fid = host.enemy_pack.anim_frame(id, t - keep.c0, speed)
+				if host.e_tex.has(fid):
+					return host.e_tex[fid]
+	return host.e_tex[FightKit.idle_key(t, host.cfg)]
+
+
 func update_enemy(t, delta):
 	var st = MoveKit.state_at(host.attacks, t, host.cfg)
 	var phase = st.phase
@@ -175,13 +344,21 @@ func update_enemy(t, delta):
 	# 5. where the two fighters stand: ChoreoKit (stance, approach, retreat, sway; the player steps in too),
 	# plus the tremble of a delayed strike and the knockback after a parry
 	var off = ChoreoKit.motion(host.attacks, t, host.cfg, st, host.choreo, host.broken)
+	_settle(t)
+	_ease_drive(t, delta)
+	_barrage(t)
+	var after = Keep.at(keep, t)
+	if after.blend < 1.0:            # no backing off and rushing in again: both stay put until the dash
+		off = off.duplicate()
+		off.enemy = lerp(keep_off.enemy, off.enemy, after.blend)
+		off.player = lerp(keep_off.player, off.player, after.blend)
 	host.motion = off
 	host.knock = lerp(host.knock, 0.0, min(1.0, host.KNOCK_RETURN * delta))
 	var shake = MoveKit.shake_at(host.attacks, st, t, host.cfg)
-	host.enemy_stand = Vector2(min(host.enemy_home.x - off.enemy + push_at("enemy", t), host.get_viewport_rect().size.x * 0.95), host.enemy_home.y - off.lift)
+	host.enemy_stand = Vector2(min(host.enemy_home.x - off.enemy + push_at("enemy", t) - after.e + drive_at(t), host.get_viewport_rect().size.x * 0.95), host.enemy_home.y - off.lift)
 	host.enemy.position = host.enemy_stand + Vector2(host.knock, 0) + shake
 	var dodge = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total())
-	host.player.position = Vector2(max(host.player_home.x + off.player - dodge.x - push_at("player", t), host.get_viewport_rect().size.x * 0.05), host.player_home.y - dodge.y)
+	host.player.position = Vector2(max(host.player_home.x + off.player - max(dodge.x, after.p) - push_at("player", t) + drive_at(t, DRIVE_FOLLOW), host.get_viewport_rect().size.x * 0.05), host.player_home.y - dodge.y)
 	move = director_at(t)
 	if not move.empty():
 		var base_gap = host.enemy_stand.x - host.player.position.x
@@ -210,6 +387,9 @@ func update_enemy(t, delta):
 		host.enemy.texture = _neutral_tex(host.enemy_pack, host.e_tex, host.cfg, t, false)
 	if not move.empty() and phase == "idle" and t >= host.hit_until and t >= host.stagger_until and host.e_tex.has(move.enemy_frame):
 		host.enemy.texture = host.e_tex[move.enemy_frame]
+	var chase = _chase_texture(t, st)
+	if chase != null and t >= host.hit_until and t >= host.stagger_until and not host.broken:
+		host.enemy.texture = chase
 	return st
 
 
@@ -261,7 +441,7 @@ func _update_trail(t):
 		if tex == null:
 			g.visible = false
 			continue
-		_show_ghost(g, tex, s.color, Vector2(host.enemy_home.x - s.dx + push_at("enemy", s.T) + director_at(s.T).get("enemy", Vector2()).x, host.enemy_home.y - s.dy + director_at(s.T).get("enemy", Vector2()).y))
+		_show_ghost(g, tex, s.color, Vector2(host.enemy_home.x - s.dx - followed(s.T) + drive_at(s.T) + push_at("enemy", s.T) + director_at(s.T).get("enemy", Vector2()).x, host.enemy_home.y - s.dy + director_at(s.T).get("enemy", Vector2()).y))
 
 
 func _show_ghost(g, texture, color, pos):
@@ -312,6 +492,53 @@ func set_player(pose, hold, t):
 	player_hold = hold
 	player_start = t
 	player_held_until = 0.0
+
+
+# Answer note `idx` with an attack. False when the player has none for its direction.
+func play_attack(idx, t):
+	var note = host.attacks[idx]
+	var id = host.player_pack.counter_move(note.dir, note, counter_n)
+	if id == "":
+		return false
+	var mv = host.player_pack.moves[id]
+	var frames = mv.get("contact", []) + mv.get("recovery", [])
+	if frames.empty():
+		return false
+	var length = 0.0
+	for s in frames:
+		length += float(s["d"])
+	var hold = clamp(length, COUNTER_MIN, COUNTER_MAX)
+	if idx + 1 < host.attacks.size():
+		hold = min(hold, max(host.attacks[idx + 1].t - t, 0.18))
+	set_player("atk:" + id, hold, t)
+	counter_n += 1
+	attack_idx = idx
+	attack_frames = frames
+	attack_contact = 0.0
+	for s in mv.get("contact", []):
+		attack_contact += float(s["d"])
+	attack_speed = FightKit.anim_fit_speed(length, hold)
+	return true
+
+
+# the same while a counter's HOLD note is down: the attack is not restarted and stays on its strike
+func hold_attack(idx, hold, t):
+	if not (player_pose.begins_with("atk:") and attack_idx == idx) and not play_attack(idx, t):
+		return false
+	player_held_until = t + hold
+	return true
+
+
+func _attack_frame(t):
+	var x = max(t - player_start, 0.0) * attack_speed
+	if t < player_held_until:
+		x = min(x, max(attack_contact - 0.001, 0.0))
+	var acc = 0.0
+	for s in attack_frames:
+		acc += float(s["d"])
+		if x < acc:
+			return str(s["f"])
+	return str(attack_frames.back()["f"])
 
 
 # Called every frame while a key is held. A pack with an animation for the pose keeps it playing (it holds
@@ -376,7 +603,7 @@ func _pose_total():
 
 # nothing moves about during a counter, while someone is reacting, or once the rhythm has broken
 func director_at(t):
-	if host.broken or t < host.hit_until or host.holding != null or host.judge.in_counter(host.input_i):
+	if host.broken or t < host.hit_until or host.holding != null or host.judge.in_counter(host.input_i) or (keep != null and t < keep.c1):
 		return {}
 	return Director.at(host.attacks, t, host.cfg, host.enemy_pack, host.player_pack)
 
@@ -390,6 +617,13 @@ func _update_player(t):
 
 func _player_texture(t):
 	var e = t - player_start
+	if player_pose.begins_with("atk:"):
+		var fid = _attack_frame(t)
+		if e >= 0.0 and e < _pose_total() and host.p_tex.has(fid):
+			host.player.texture = host.p_tex[fid]
+		else:
+			host.player.texture = _neutral_tex(host.player_pack, host.p_tex, host.p_cfg, t, true)
+		return
 	if player_pose != "idle" and e >= 0.0 and e < _pose_total() and ChoreoKit.dodge_is_move_only(host.player_pack, player_pose):
 		host.player.texture = _neutral_tex(host.player_pack, host.p_tex, host.p_cfg, t, true)       # only moving away: in its stance
 		return

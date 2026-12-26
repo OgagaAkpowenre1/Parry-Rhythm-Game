@@ -98,6 +98,15 @@ func _enemy_hit(idx, dir, t):
 	var counter = in_counter(idx)
 	var finish = counter and _last_of_phrase(idx)
 	host.hit_dir = dir
+	if counter:
+		host.actors.counter_push(t, finish)
+		host.counter_zoom_until = t + 0.5
+	elif host.counter_hits_only:               # it just keeps attacking: no hit frame, stagger or knockback
+		host.hit_until = 0.0
+		host.stagger_until = 0.0
+		host.actors.clash()
+		host.actors.back_off(idx, t)
+		return
 	if host.actors.exchange(idx, "enemy", t, true, counter, finish):
 		host.hit_until = t + (0.45 if finish else host.HIT_TIME)
 		host.stagger_until = host.hit_until + host.STAGGER_TIME
@@ -122,7 +131,12 @@ func on_parry_success(idx):
 	host.play_sfx("parry")
 	host.projectiles._remove_bullet_for(idx)
 	_enemy_hit(idx, dir, t)
-	host.actors.set_player(_pose("strike_" + dir, idx), host.PLAYER_POSE_TIME, t)
+	if not (counter and host.actors.play_attack(idx, t)):
+		host.actors.set_player(_pose("strike_" + dir, idx), host.PLAYER_POSE_TIME, t)
+	if not counter:                             # the less exact the parry, the more ground it costs
+		var miss_by = max(abs(t - host.attacks[idx].t) - PERFECT, 0.0) / max(host.WINDOW - PERFECT, 0.001)
+		if miss_by > 0.0:
+			host.actors.lose_ground(host.actors.LOSE_GROUND * miss_by, t)
 	host.stats.parries += 1
 	_log_timing(t - host.attacks[idx].t)
 	host.hitstop(160 if finish else (90 if counter else ChoreoKit.hitstop_for(host.attacks, idx, host.choreo)))
@@ -158,13 +172,15 @@ func try_dodge():
 	host.show_msg("WHIFF")
 	host.play_sfx("whiff")
 	dodge_locked_until = t + host.DODGE_LOCKOUT
+	if host.input_i < host.attacks.size():
+		host.actors.dodge_keep(host.input_i, t)          # a mistimed hop keeps its ground too
 	host.actors.set_player("dodge_" + dir, host.DODGE_POSE_TIME, t)
 
 
 # Unlike a parry, a dodge doesn't hurt the enemy: no stagger, the bullet flies on past.
 func on_dodge_success(idx):
 	var t = host.song_time()
-	if host.kind_of(host.attacks[idx]) != "dodge":
+	if host.kind_of(host.attacks[idx]) != "dodge" or host.attacks[idx].get("barrage", false):
 		counter_phrase = -1                 # dodging a note you could have countered gives the turn back
 	host.show_msg("DODGE!")
 	host.play_sfx("dodge")
@@ -174,6 +190,7 @@ func on_dodge_success(idx):
 	host.ring.judged(t - host.attacks[idx].t)
 	host.projectiles.mark_dodged(idx)
 	host.actors.back_off(idx, host.song_time())
+	host.actors.dodge_keep(idx, t)
 	host.actors.set_player(_pose("dodge_" + host.attacks[idx].dir, idx), host.DODGE_POSE_TIME, t)
 
 
@@ -185,6 +202,8 @@ func on_miss(idx, t, msg = "MISS"):
 		host.hold_outcome[idx] = "hit"
 	if msg == "FEINT!":
 		host.stats.feints += 1
+	else:
+		host.actors.lose_ground(host.actors.HIT_GROUND, t)
 	_change_rhythm(host.REGAIN_ON_HIT)  # a mistake lets the enemy recover
 	host.show_msg(msg)
 	host.play_sfx("hit")
@@ -235,6 +254,8 @@ func _action_for(dir):
 
 
 func _is_held(h):
+	if host.autoplay:
+		return host.song_time() <= h.end
 	if h.mode == "dodge":
 		return Input.is_action_pressed(host.DODGE_ACTION)
 	return Input.is_action_pressed(_action_for(h.dir))
@@ -264,7 +285,7 @@ func _update_holding(t):
 		if not still:
 			_drop_hold(t)                       # let go too early
 			return
-		host.actors.hold_player(pose, 0.2, t)               # keep the pose up while the key stays down
+		_keep_pose(h, pose, t)                              # keep the pose up while the key stays down
 		return
 	if not h.credited:
 		h.credited = true
@@ -272,9 +293,18 @@ func _update_holding(t):
 		if host.holding == null:
 			return                              # completing it broke the enemy's rhythm
 	if still and t <= h.end + host.HOLD_END_WINDOW:
-		host.actors.hold_player(pose, 0.2, t)
+		_keep_pose(h, pose, t)
 	else:
 		host.holding = null                          # released: the pose now relaxes back to idle
+		if h.mode == "dodge":
+			host.actors.dodge_keep(h.idx, t)
+
+
+# a held parry during a counter is your attack held on its strike
+func _keep_pose(h, pose, t):
+	if h.mode == "parry" and in_counter(h.idx) and host.actors.hold_attack(h.idx, 0.2, t):
+		return
+	host.actors.hold_player(pose, 0.2, t)
 
 
 func _complete_hold(h, t):

@@ -169,6 +169,27 @@ func set_movement(settings):
 	cfg.erase("movebook")
 
 
+const SongFx = preload("res://song_fx.gd")
+const FxView = preload("res://fx_view.gd")
+var fx = null
+var fx_events = []
+var fx_state = null
+
+
+# the song events of the chart being edited
+func set_events(chart_path):
+	if not GameSettings.get_song_fx():
+		return
+	fx_events = SongFx.events_for(chart_path)
+	if fx == null:
+		var c = Control.new()
+		var font = c.get_font("font")
+		c.free()
+		fx = FxView.new(world, self, Vector2(STAGE_W, STAGE_H), font)
+		fx.add_fighter("enemy", enemy, pack, "left")
+		fx.add_fighter("player", player, p_pack, "right")
+
+
 func set_chart(taps):
 	if cfg.empty():
 		return
@@ -249,6 +270,12 @@ func show_time(t):
 	_update_bullets(t)
 	_update_beams(t, rx)
 	_update_art(t)
+	fx_state = SongFx.state_at(fx_events, t)
+	if not GameSettings.get_flashes():
+		fx_state.flash.a = 0.0
+		fx_state.shake = 0.0
+	if fx != null:
+		fx.update(fx_state, t)
 	_update_camera(t)
 
 
@@ -264,6 +291,9 @@ func _update_camera(t):
 	var bounds = Rect2(0, 0, STAGE_W, STAGE_H)
 	var shot = CameraKit.shot_at(entries, t, cfg, cam_tune, motion)
 	var v = CameraKit.view(shot, player_stand, enemy_stand, fighter_h, bounds, cam_tune)
+	if fx_state != null:
+		v.zoom *= fx_state.zoom
+		v.center += Vector2(sin(t * 71.0), cos(t * 93.0)) * 16.0 * fx_state.shake
 	world.scale = Vector2(v.zoom, v.zoom)
 	world.position = bounds.size * 0.5 - v.center * v.zoom
 	last_shot = shot
@@ -295,13 +325,13 @@ func _reaction(t):
 		rx["player_pose"] = p_pack.resolve_pose("strike_" + a.dir, a)
 		rx["player_hold"] = PLAYER_POSE_TIME + length
 		rx["player_window"] = PLAYER_POSE_TIME + PLAYER_REC_TIME
-		if ee >= 0.0:
+		if ee >= 0.0 and not GameSettings.get_counter_hits_only():
 			rx["knock"] = KNOCKBACK * exp(-12.0 * ee)
 			if ee < HIT_TIME:
 				rx["enemy_hit"] = true
 			elif ee < HIT_TIME + STAGGER_TIME:
 				rx["enemy_stagger"] = true
-		else:
+		elif ee < 0.0:
 			rx["blocking"] = true                  # a held parry in progress: sparks fly
 	rx["player_elapsed"] = e
 	rx["enemy_elapsed"] = ee

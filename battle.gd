@@ -78,7 +78,7 @@ const STAGGER_TIME = 0.18
 const PLAYER_FLINCH = 0.25
 
 # ---- dodge ------------------------------------------------------------------
-const DODGE_ACTION = "ui_accept"  # Space / Enter by default. Add a custom input action later.
+const DODGE_ACTION = "fight_dodge"  # Space / Enter / pad A by default; rebound in Settings > Controls
 const DODGE_WINDOW = 0.12         # +/- seconds around "t" for a successful dodge
 const DODGE_LOCKOUT = 0.5         # a mistimed dodge locks the key out this long (stops mashing)
 
@@ -177,7 +177,7 @@ var player_pack = null
 var p_cfg = {}                   # the player's idle / recovery settings (from its pack)
 var e_tex = {}
 var p_tex = {}
-var keys = {"ui_up": "up", "ui_down": "down", "ui_right": "side"}
+var keys = {"fight_up": "up", "fight_down": "down", "fight_side": "side"}
 
 var enemy_home = Vector2.ZERO
 var player_home = Vector2.ZERO    # where the player stands in neutral (the player steps off it: see ChoreoKit)
@@ -218,6 +218,23 @@ var stats = {"parries": 0, "dodges": 0, "holds": 0, "hits": 0, "feints": 0}
 var score = BattleScore.new()    # grades, combo, points, timing per note (battle_score.gd)
 const TimingRing = preload("res://timing_ring.gd")
 var ring = null                  # when to press (timing_ring.gd)
+var ring_mode = "full"           # assist level (Settings)
+var count_in = true              # the lead-in ticks (Settings)
+var markers = true               # direction arrows and kind markers (Settings)
+const Glint = preload("res://glint.gd")
+const SongFx = preload("res://song_fx.gd")
+const FxView = preload("res://fx_view.gd")
+var fx = null                    # auras and song events (fx_view.gd)
+var fx_events = []
+var fx_state = null
+var flashes = true
+var counter_hits_only = true     # (Settings) a plain parry does not make the enemy flinch
+var counter_zoom = 1.0
+var pinning = true               # (Settings) cornered enemies stay pinned; timing costs ground
+var autoplay = false             # a perfect fighter plays (menu, or F7)
+var autoplay_used = false        # such a run is not saved
+const GroundDraw = preload("res://ground_draw.gd")
+var counter_zoom_until = 0.0
 var hud = null                   # the HUD on its own layer (battle_hud.gd)
 var timing_sum = 0.0             # signed, ms (+ = late)
 var timing_abs = 0.0
@@ -244,6 +261,10 @@ var pauser = null                # the pause menu (Esc)
 func _ready():
 	var size = get_viewport_rect().size
 	offset = GameSettings.get_offset()
+	GameSettings.apply_binds()
+	pinning = GameSettings.get_pinning()
+	autoplay = Engine.has_meta("autoplay") and bool(Engine.get_meta("autoplay"))
+	autoplay_used = autoplay
 	actors = BattleActors.new(self)
 	projectiles = BattleProjectiles.new(self)
 	judge = BattleJudge.new(self)
@@ -300,6 +321,10 @@ func _ready():
 	player_home = player.position
 	enemy_stand = enemy_home
 	ghost.position = enemy.position
+	if pinning:
+		var floor_draw = GroundDraw.new()
+		add_child(floor_draw)
+		floor_draw.setup(size.x * 0.03, size.x * 0.97, player.position.y)
 
 	# melee enemies close the gap so the blow lands at striking range
 	var any_melee = false                       # a character can mix ranged and melee moves
@@ -327,6 +352,8 @@ func _ready():
 	phrases = PhraseKit.for_chart(song_file, attacks, pcfg)
 	if pcfg.enabled:
 		attacks = PhraseKit.tagged(attacks, phrases)
+	if not from_recorder:
+		attacks = preload("res://variety.gd").spread(attacks, enemy_pack)
 	music.stream = SongLibrary.load_audio(SongLibrary.audio_for(song_file) if from_recorder else song_file.get_base_dir() + "/" + chart.audio)
 	# or, from the tap recorder:
 	# attacks = ChartLoader.load_json("user://chart.json")
@@ -363,9 +390,31 @@ func _ready():
 			parryable += parry_weight(a)          # a hold note is worth more than a single parry
 	rhythm_total = max(1.0, parryable * BREAK_RATIO)
 	rhythm_left = rhythm_total
+	flashes = GameSettings.get_flashes()
+	counter_hits_only = GameSettings.get_counter_hits_only()
+	if GameSettings.get_song_fx():
+		fx_events = SongFx.events_for(song_file)
+		var layer = CanvasLayer.new()                 # under the HUD (added after it), over the fighters
+		add_child(layer)
+		var font = DynamicFont.new()
+		font.font_data = load("res://Orbitron.ttf")
+		font.size = 44
+		fx = FxView.new(self, layer, get_viewport_rect().size, font)
+		fx.add_fighter("enemy", enemy, enemy_pack, "left")
+		fx.add_fighter("player", player, player_pack, "right")
+
 	hud = BattleHud.new()
 	hud.setup(self)
 	add_child(hud)
+	ring_mode = GameSettings.get_ring()
+	cues_on = GameSettings.get_cues()
+	count_in = GameSettings.get_count_in()
+	markers = GameSettings.get_markers()
+	_update_bonus()
+	if ring_mode == "off":
+		var glint = Glint.new()
+		glint.setup(self)
+		add_child(glint)
 	ring = TimingRing.new()
 	ring.setup(self)
 	hud.add_child(ring)
@@ -378,11 +427,12 @@ func _ready():
 
 	# audio cues: baked into ONE track, so they are sample-accurate against the song. Always baked,
 	# so F5 can switch them on later even if they started off.
-	cues_on = GameSettings.get_cues()
+	cfg["count_in"] = count_in
+	cfg["beat_sounds"] = GameSettings.get_beat_sounds()
 	if music.stream != null:
 		cue_player = AudioStreamPlayer.new()
 		cue_player.stream = AudioCues.new().bake(attacks, cfg, music.stream.get_length())
-		cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+		cue_player.volume_db = cue_db()
 		add_child(cue_player)
 
 	projectiles.setup()
@@ -470,6 +520,9 @@ func _process(delta):
 	if label.text != "" and t > label_clear_at:
 		label.text = ""
 
+	if autoplay:
+		_play_perfectly(t, delta)
+
 	# 1. judging: did the player let the current attack land? (a feint nobody fell for is fine)
 	judge.update_judging(t)
 
@@ -505,6 +558,7 @@ func _process(delta):
 
 	actors._update_ghosts(t, st)
 	actors._update_marker(st.phase)
+	_update_fx(t)
 	_update_camera(t, delta)
 	projectiles._update_bullets(t)
 	projectiles._update_beams(t)
@@ -512,6 +566,35 @@ func _process(delta):
 	projectiles.draw_art(t)
 	projectiles._update_hold_bar(t)
 
+
+
+# the song's events, plus the auras the fight itself earns
+func _update_fx(t):
+	if fx == null:
+		return
+	fx_state = SongFx.state_at([] if ended else fx_events, t)
+	if not ended:
+		if score.combo >= 10:                         # your streak lights you up, brighter from 25
+			SongFx.add_aura(fx_state.auras, "player", Color("ffd23a"), 0.9 if score.combo >= 25 else 0.55)
+		if not broken and rhythm_left < rhythm_total * 0.25:          # the enemy's last stand
+			SongFx.add_aura(fx_state.auras, "enemy", Color("ff3030"), 0.7)
+	if not flashes:
+		fx_state.flash.a = 0.0
+		fx_state.shake = 0.0
+	fx.update(fx_state, t)
+
+
+# the perfect fighter: presses on the beat, dodges what must be dodged, ignores feints
+func _play_perfectly(t, delta):
+	if ended or broken or holding != null or input_i >= attacks.size():
+		return
+	var a = attacks[input_i]
+	if is_fake(a) or t < a.t - delta * 0.5:
+		return
+	if kind_of(a) == "dodge":
+		judge.try_dodge()
+	else:
+		judge.try_parry(a.dir)
 
 
 # Ask for a visual freeze of `ms` milliseconds (it starts once the frame with the hit pose has been drawn)
@@ -532,7 +615,14 @@ func _update_camera(t, delta):
 	cam_kick = lerp(cam_kick, 0.0, min(1.0, 7.0 * delta))
 	var shot = CameraKit.add_kick(CameraKit.shot_at(attacks, t, cfg, cam_tune, motion), cam_kick, t, cam_tune)
 	var h = enemy_pack.height if enemy_pack.height > 0.0 else 160.0
-	CameraKit.apply_to_camera2d(cam, CameraKit.view(shot, player.position, enemy_stand, h, bounds, cam_tune))
+	var view = CameraKit.view(shot, player.position, enemy_stand, h, bounds, cam_tune)
+	var countering = judge.in_counter(input_i) or t < counter_zoom_until
+	counter_zoom = lerp(counter_zoom, 1.14 if countering else 1.0, min(1.0, 8.0 * delta))
+	view.zoom *= counter_zoom
+	if fx_state != null:
+		view.zoom *= fx_state.zoom
+		view.center += Vector2(sin(t * 71.0), cos(t * 93.0)) * 16.0 * fx_state.shake
+	CameraKit.apply_to_camera2d(cam, view)
 
 
 func kind_of(a):
@@ -546,7 +636,7 @@ func attack_color(a):
 
 
 func make_marker(a):
-	return FightKit.make_marker(a)
+	return FightKit.make_marker(a) if markers else null
 
 
 func _bar(angle_deg, half_len, half_w):
@@ -592,12 +682,19 @@ func _unhandled_input(event):
 			get_tree().change_scene(CALIBRATION_SCENE)
 		elif event.scancode == KEY_F5 and cue_player:
 			cues_on = not cues_on
-			cue_player.volume_db = CUE_VOLUME_DB if cues_on else -80.0
+			cue_player.volume_db = cue_db()
+			_update_bonus()
 			GameSettings.set_cues(cues_on)
 			show_msg("CUES ON" if cues_on else "CUES OFF")
 		elif event.scancode == KEY_F6:
 			camera_on = not camera_on
 			show_msg("CAMERA ON" if camera_on else "CAMERA OFF")
+		elif event.scancode == KEY_F7:
+			autoplay = not autoplay
+			autoplay_used = autoplay_used or autoplay
+			show_msg("AUTOPLAY ON (this run is not saved)" if autoplay else "AUTOPLAY OFF")
+	if autoplay:
+		return
 	if event.is_action_pressed(DODGE_ACTION) and not event.is_echo():
 		judge.try_dodge()
 		return
@@ -611,7 +708,27 @@ func _on_Timer_timeout():
 	music.play()
 	if cue_player:
 		cue_player.play()                       # same frame as the song, so they stay in step
-	show_msg("GO!", 1.0)
+	var missing = []             # counters play your ATTACK animations: say so when there is none for a direction
+	for d in DIRS:
+		if player_pack.moves_by_dir.get(d, []).empty():
+			missing.append(d)
+	if missing.empty():
+		show_msg("GO!", 1.0)
+	else:
+		var text = "No %s attack mapped: counters will show the parry there" % PoolStringArray(missing).join(" / ")
+		push_warning(text)
+		show_msg("GO!  " + text, 3.0)
+
+
+func cue_db():
+	var volume = GameSettings.get_cue_volume()
+	if not cues_on or volume <= 0.0:
+		return -80.0
+	return CUE_VOLUME_DB + linear2db(volume)
+
+
+func _update_bonus():
+	score.bonus = BattleScore.assist_bonus(ring_mode, cues_on and count_in and GameSettings.get_cue_volume() > 0.0, markers)
 
 
 # ---- enemy rhythm / ending ------------------------------------------------------

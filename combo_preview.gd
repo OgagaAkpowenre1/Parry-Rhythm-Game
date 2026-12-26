@@ -7,6 +7,7 @@ extends WindowDialog
 # A dashed line marks where the opponent stands, so you can see whether a strike reaches. The combos are saved in the mapping (mapping.json,
 # "combos"), so they are still there next time. The maths is in combo_kit.gd; this window only shows and asks.
 
+const ComboTime = preload("res://combo_time.gd")
 const COL_CLIP = {"attack": Color(0.9, 0.35, 0.3), "role": Color(0.35, 0.6, 0.95), "frames": Color(0.65, 0.65, 0.7), "wait": Color(0.35, 0.37, 0.42)}
 
 var mapper = null
@@ -28,6 +29,7 @@ var loop_check
 var speed_opt
 var time_label
 var info_label
+var carry_label
 var trail_check
 var boxes_check
 var opp_spin
@@ -207,6 +209,8 @@ func setup(m):
 	right.add_child(stage)
 	info_label = _label("")
 	right.add_child(info_label)
+	carry_label = _label("", true)
+	right.add_child(carry_label)
 	strip = Control.new()
 	strip.rect_min_size = Vector2(0, 40)
 	strip.connect("draw", self, "_draw_strip")
@@ -326,6 +330,7 @@ func _rebuild(keep_selection = false):
 
 func _refresh_views():
 	time_label.text = "%.2f / %.2f s" % [t, tl["total"]]
+	_update_carry()
 	if stage != null:
 		stage.update()
 	if strip != null:
@@ -337,6 +342,20 @@ func _refresh_views():
 		var c = clips[p["clip"]]
 		var phase = (" (" + p["phase"] + ")") if p["phase"] != "" else ""
 		info_label.text = "clip %d of %d: %s   frame %d%s   at %+d px   %d px up" % [p["clip"] + 1, clips.size(), str(c["label"]), p["index"], phase, int(round(p["x"])), int(round(p["y"]))]
+
+
+# says whether the built character will carry this combo (it needs two or more attacks that are still mapped)
+func _update_carry():
+	if carry_label == null or src == null:
+		return
+	var names = {}
+	for e in mapping.get("attacks", []):
+		names[str(e["name"])] = true
+	var n = ComboTime.moves_of(src, clips, hold_seconds(), names).size()
+	if n >= 2:
+		carry_label.text = "Building the fighter carries this combo (%d attacks, %.2f s apart first to last). In the tap recorder, K stamps it as notes or as a chain." % [n, float(ComboTime.moves_of(src, clips, hold_seconds(), names)[n - 1]["at"])]
+	else:
+		carry_label.text = "It needs two or more attacks to be carried into the game and the recorder (%d now)." % n
 
 
 func _pose():

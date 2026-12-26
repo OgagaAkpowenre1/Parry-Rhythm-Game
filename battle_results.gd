@@ -15,7 +15,9 @@ static func show(host):
 	var left = int(round(host.rhythm_left / host.rhythm_total * 100.0))
 	var summary = score.summary(host.broken, left)
 	var key = BattleScore.book_key(GameSettings.get_pick("song", host.MAP_DIR + host.MAP_FILE), host.enemy_pack.path, host.player_pack.path)
-	var rec = BattleScore.submit(key, summary)
+	var rec = {"new_best": false, "first": false, "previous": null, "plays": 0}
+	if not host.autoplay_used:                  # the perfect fighter's runs never become your best
+		rec = BattleScore.submit(key, summary)
 	var s = Screen.new()
 	s.build(host, score, summary, rec)
 	host.add_child(s)
@@ -147,6 +149,9 @@ class Screen extends CanvasLayer:
 		var broken = summary["broken"]
 		title_label = _label("RHYTHM BROKEN" if broken else "SURVIVED", 34, "ffd23f" if broken else "ffffff", Label.ALIGN_CENTER)
 		box.add_child(title_label)
+		if host.autoplay_used:
+			box.add_child(_label("AUTOPLAY: this score is not saved", 14, "ffd43b", Label.ALIGN_CENTER))
+		box.add_child(_label("%s  -  score x%.2f" % [BattleScore.RING_NAMES.get(host.ring_mode, host.ring_mode), score.bonus], 14, "aaaaaa", Label.ALIGN_CENTER))
 
 		var head = HBoxContainer.new()
 		head.alignment = BoxContainer.ALIGN_CENTER
@@ -163,7 +168,9 @@ class Screen extends CanvasLayer:
 		nums.add_child(_label("accuracy %.1f %%    max combo %d" % [summary["accuracy"] * 100.0, summary["max_combo"]], 18))
 
 		var best = ""
-		if rec["first"]:
+		if host.autoplay_used:
+			best = "Autoplay run"
+		elif rec["first"]:
 			best = "First time on this song with these fighters"
 		elif rec["new_best"]:
 			best = "NEW BEST!   (was %s, grade %s)" % [BattleHud.commas(rec["previous"]["points"]), rec["previous"]["grade"]]

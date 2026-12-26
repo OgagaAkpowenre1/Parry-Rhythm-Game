@@ -25,6 +25,7 @@ var counts = {"perfect": 0, "good": 0, "missed": 0, "feints": 0, "dropped": 0, "
 var by_dir = {"up": {"ok": 0, "total": 0}, "down": {"ok": 0, "total": 0}, "side": {"ok": 0, "total": 0}}
 var deltas = []          # ms, signed (+ late), of every press that landed (a hold counts at its first press)
 var strip = []           # one {"t", "r"} per judged note, in order: r is "perfect", "good" or "miss"
+var bonus = 1.0          # harder assist settings score more (assist_bonus)
 var combo = 0
 var max_combo = 0
 var points = 0
@@ -34,6 +35,16 @@ var done = {}            # idx -> true: a note is never counted twice
 
 func _grade_of(delta, window):
 	return "perfect" if abs(delta) <= window * PERFECT_FRAC else "good"
+
+
+const RING_BONUS = {"full": 1.0, "fade_hit": 1.15, "fade_streak": 1.15, "off": 1.3, "none": 1.45}
+const NO_COUNT_IN_BONUS = 1.1
+const RING_NAMES = {"full": "Ring full", "fade_hit": "Ring fades before the hit", "fade_streak": "Ring fades with a streak", "off": "Ring off, glint", "none": "Ring off, no glint"}
+const NO_MARKERS_BONUS = 1.1
+
+
+static func assist_bonus(ring, count_in, markers = true):
+	return RING_BONUS.get(ring, 1.0) * (1.0 if count_in else NO_COUNT_IN_BONUS) * (1.0 if markers else NO_MARKERS_BONUS)
 
 
 func multiplier():
@@ -49,7 +60,7 @@ func answer(idx, note, mode, delta, window):
 	counts[g] += 1
 	counts["parries" if mode == "parry" else "dodges"] += 1
 	deltas.append(delta * 1000.0)
-	points += int(round((POINTS_PERFECT if g == "perfect" else POINTS_GOOD) * multiplier()))   # the multiplier of the combo so far
+	points += int(round((POINTS_PERFECT if g == "perfect" else POINTS_GOOD) * multiplier() * bonus))   # the multiplier of the combo so far
 	combo += 1
 	max_combo = max(max_combo, combo)
 	var d = by_dir.get(str(note.dir), null)
@@ -70,7 +81,7 @@ func hold_done(idx, note, mode, window):
 	pending.erase(idx)
 	answer(idx, note, mode, delta, window)
 	counts["held"] += 1
-	points += int(round(POINTS_HOLD * multiplier()))
+	points += int(round(POINTS_HOLD * multiplier() * bonus))
 	emit_signal("changed")
 
 

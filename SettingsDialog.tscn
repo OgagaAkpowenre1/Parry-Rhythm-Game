@@ -1,0 +1,69 @@
+[gd_scene load_steps=2 format=2]
+
+[ext_resource path="res://settings_dialog.gd" type="Script" id=1]
+
+[node name="SettingsDialog" type="WindowDialog"]
+margin_right = 460.0
+margin_bottom = 590.0
+popup_exclusive = true
+window_title = "Settings"
+script = ExtResource( 1 )
+
+[node name="Margin" type="MarginContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+custom_constants/margin_left = 16
+custom_constants/margin_right = 16
+custom_constants/margin_top = 16
+custom_constants/margin_bottom = 16
+
+[node name="Box" type="VBoxContainer" parent="Margin"]
+custom_constants/separation = 10
+
+[node name="RingLabel" type="Label" parent="Margin/Box"]
+text = "Timing ring"
+
+[node name="Ring" type="OptionButton" parent="Margin/Box"]
+
+[node name="Info" type="Label" parent="Margin/Box"]
+rect_min_size = Vector2( 0, 34 )
+autowrap = true
+
+[node name="Markers" type="CheckBox" parent="Margin/Box"]
+text = "Direction arrows and attack markers"
+
+[node name="SongFx" type="CheckBox" parent="Margin/Box"]
+text = "Auras and song effects"
+
+[node name="Flashes" type="CheckBox" parent="Margin/Box"]
+text = "Screen flashes and shake"
+
+[node name="CounterOnly" type="CheckBox" parent="Margin/Box"]
+text = "Enemy only flinches during your counters"
+
+[node name="Pinning" type="CheckBox" parent="Margin/Box"]
+text = "Cornering: pinned enemies stay, timing costs ground"
+
+[node name="Sep" type="HSeparator" parent="Margin/Box"]
+
+[node name="Cues" type="CheckBox" parent="Margin/Box"]
+text = "Cue sounds (F5 in a fight)"
+
+[node name="CountIn" type="CheckBox" parent="Margin/Box"]
+text = "Counting ticks before each hit"
+
+[node name="Beats" type="CheckBox" parent="Margin/Box"]
+text = "Sounds on the hit, holds and delays"
+
+[node name="VolumeRow" type="HBoxContainer" parent="Margin/Box"]
+
+[node name="Label" type="Label" parent="Margin/Box/VolumeRow"]
+text = "Cue volume"
+
+[node name="Volume" type="HSlider" parent="Margin/Box/VolumeRow"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+step = 5.0
+
+[node name="Score" type="Label" parent="Margin/Box"]
+

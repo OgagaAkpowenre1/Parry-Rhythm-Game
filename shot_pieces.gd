@@ -22,6 +22,8 @@ const FIELDS = [
 	["face", "Turn to face its path", null, false],
 	["layer", "Drawn", ["front", "behind"], "front"],
 	["hits", "This one hits", null, false],
+	["hold_mode", "During a hold note", ["keep firing", "one shot, stays"], "keep firing"],
+	["hold_frame", "Frame it stays on (0 = keeps playing)", null, 0],
 ]
 const SKY = 420.0             # how high "above" is
 const ARC_H = 160.0
@@ -116,6 +118,23 @@ static func _beat_time(pack, p):
 
 
 # the hit piece at time t for one arrival `th`: null when it is not on screen
+# the hit piece of a held note that is to arrive once and stay there
+static func freezes(p, c):
+	return c.hold > 0.0 and str(opt(p, "hold_mode")) == "one shot, stays"
+
+
+# the animation time that shows frame `hold_frame` (1 = first), or `e` when none is set
+static func held_time(pack, p, e):
+	var n = int(opt(p, "hold_frame"))
+	if n <= 0 or not pack.animations.has(p.anim):
+		return e
+	var frames = pack.animations[p.anim].frames
+	var s = 0.0
+	for i in range(int(min(n - 1, frames.size() - 1))):
+		s += float(frames[i].d)
+	return s + 0.001
+
+
 static func _hit_state(p, c, t, th, stream):
 	var move = str(opt(p, "move"))
 	var a = anchor(opt(p, "at"), p, c)
@@ -126,7 +145,8 @@ static func _hit_state(p, c, t, th, stream):
 	var rot = (b - a).angle() - PI if opt(p, "face") else 0.0
 	if move == "travel" or move == "arc":
 		var u = (t - dep) / c.travel
-		var limit = 1.0 + (FLY_ON if dodged else LINGER) / c.travel
+		var stay = c.hold if freezes(p, c) and not dodged else 0.0
+		var limit = 1.0 + ((FLY_ON if dodged else LINGER) + stay) / c.travel
 		if u < 0.0 or u > limit or (answered and not stream):
 			return null
 		if not dodged:
@@ -136,7 +156,10 @@ static func _hit_state(p, c, t, th, stream):
 		var pos = a.linear_interpolate(b, u)
 		if move == "arc":
 			pos.y -= sin(min(u, 1.0) * PI) * ARC_H
-		return {"pos": pos, "e": t - dep, "rot": rot}
+		var shown = t - dep
+		if freezes(p, c) and not dodged and t >= th:
+			shown = held_time(c.pack, p, shown)
+		return {"pos": pos, "e": shown, "rot": rot}
 	if move == "stretch":
 		var head = (t - dep) / c.travel
 		var tail = (t - dep - max(c.hold, 0.15)) / c.travel
@@ -145,7 +168,8 @@ static func _hit_state(p, c, t, th, stream):
 		if head <= 0.0 or tail >= (1.0 + FLY_ON / c.travel if dodged else 1.0) or answered:
 			return null
 		var p0 = a.linear_interpolate(b, max(tail, 0.0))
-		return {"pos": a.linear_interpolate(b, head), "e": t - dep, "rot": (b - a).angle() - PI, "p0": p0}
+		var shown2 = held_time(c.pack, p, t - dep) if freezes(p, c) and t >= th else t - dep
+		return {"pos": a.linear_interpolate(b, head), "e": shown2, "rot": (b - a).angle() - PI, "p0": p0}
 	var lead = _beat_time(c.pack, p)
 	var length = c.pack.anim_length(p.anim)
 	var start = th + float(opt(p, "offset")) - lead
@@ -168,7 +192,7 @@ static func draws(pieces, c, t):
 	var main = null                 # where the hit piece is now, for "follow"
 	var streams = 1
 	var move = str(opt(hit, "move"))
-	if c.hold > 0.0 and (move == "travel" or move == "arc"):
+	if c.hold > 0.0 and (move == "travel" or move == "arc") and not freezes(hit, c):
 		streams = int(c.hold / STREAM) + 1
 	var n = int(max(1.0, float(opt(hit, "count"))))
 	for i in range(n):

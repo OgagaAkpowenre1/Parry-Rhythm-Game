@@ -63,6 +63,11 @@ var leap_view
 var strip_check             # show the frame-by-frame filmstrip too
 var _lift_zoom_on = false    # the preview's zoom was lowered to fit the jump: put the slider's value back afterwards
 var move_opt
+var lift_box
+var lift_spins = {}
+var lift_down
+var lift_view
+var _setting_lift = false
 var move_box
 var atk_box
 var dir_opt
@@ -101,6 +106,7 @@ var variant_name_edit
 var variants_list
 var report_text_edit
 var preview_dialog
+var _preview_focus = ""          # the projectile the preview opens on
 # frame ranges (idle, stagger, poses, projectile parts)
 var range_box
 var range_check
@@ -445,6 +451,9 @@ func _build_ui():
 	atk_order_label = _label("", true)
 	atk_box.add_child(atk_order_label)
 	atk_box.add_child(_button("Make this the default for its direction", "_on_make_default_attack"))
+	var parry_btn = _button("Also use this attack as a parry", "_on_attack_as_parry")
+	parry_btn.hint_tooltip = "Adds it to the parry list of its direction. It stays an attack. (Suggest menu: the same for every attack.)"
+	atk_box.add_child(parry_btn)
 	atk_box.add_child(_label("Attack style:"))
 	atk_style_opt = OptionButton.new()
 	atk_style_opt.add_item("Melee")
@@ -524,6 +533,7 @@ func _build_ui():
 	proj_box.add_child(proj_existing_opt)
 	proj_box.add_child(_button("Delete this projectile", "_on_proj_delete"))
 	proj_box.add_child(_button("Edit pieces and presets...", "_on_proj_pieces"))
+	proj_box.add_child(_button("Preview and tune this projectile", "_on_proj_preview"))
 	proj_box.add_child(_label("This action is its:"))
 	proj_part_opt = OptionButton.new()
 	proj_part_opt.add_item("Flight: loops while it travels (required)")
@@ -573,6 +583,30 @@ func _build_ui():
 
 	var row = HBoxContainer.new()
 	right.add_child(row)
+	lift_box = VBoxContainer.new()                     # raise this slot's sprites (poses, movement, idle, defeated)
+	right.add_child(lift_box)
+	lift_box.add_child(_label("Jump / height (sprite px; 0 = on the ground). Applied by Assign, seen in the fight after Build.", true))
+	var grid = GridContainer.new()
+	grid.columns = 2
+	lift_box.add_child(grid)
+	for item in [["lift", "Peak height"], ["lift_take", "Leaves the ground at frame"], ["lift_apex", "Highest at frame"],
+			["lift_from", "Landing starts at frame"], ["lift_land", "Height when landing starts"]]:
+		var l = Label.new()
+		l.text = item[1]
+		grid.add_child(l)
+		var sp = SpinBox.new()
+		sp.max_value = 2000
+		sp.connect("value_changed", self, "_on_lift_changed")
+		grid.add_child(sp)
+		lift_spins[item[0]] = sp
+	lift_down = CheckBox.new()
+	lift_down.text = "Come down across the landing frames"
+	lift_down.connect("toggled", self, "_on_lift_changed")
+	lift_box.add_child(lift_down)
+	lift_box.add_child(_button("Use the fighter's own jump height", "_on_lift_own"))
+	lift_box.add_child(_button("Hold at the peak (floating)", "_on_lift_float"))
+	lift_view = LeapView.new()
+	lift_box.add_child(lift_view)
 	row.add_child(_button("Assign", "_on_assign"))
 	row.add_child(_button("Remove this action's roles", "_on_clear"))
 
@@ -908,6 +942,7 @@ func _on_role(i):
 	variants_box.visible = (i == 2 or i == 5)
 	range_box.visible = true
 	_load_extras()
+	_load_lift()
 	_sync_end_opt()
 	_update_pose_label()
 
@@ -916,6 +951,7 @@ func _on_slot(_i):
 	if _setting:
 		return
 	_load_extras()
+	_load_lift()
 	_sync_end_opt()
 	_update_pose_label()
 
@@ -924,6 +960,7 @@ func _on_move(_i):
 	if _setting:
 		return
 	_load_extras()
+	_load_lift()
 	_sync_end_opt()
 	_update_pose_label()
 
@@ -1262,6 +1299,27 @@ func _on_temper(i):
 	_changed()
 
 
+# the selected attack's animation is also added to the parry list of its direction
+func _on_attack_as_parry():
+	var e = Builder.attack_entry(mapping, cur_id)
+	if e == null:
+		_status("Assign this action as an attack first (the Assign button), then add it to the parries.", false)
+		return
+	var slot = "strike_" + str(e["dir"])
+	var res = Builder.assign_animation(mapping, slot, e["action"], 0, -1, "hold", "", e.get("strike", null))
+	if res.problem != "":
+		_status(res.problem, false)
+		return
+	match res.kind:
+		"default":
+			_status("Action %d is now your %s parry, and still an attack." % [cur_id, e["dir"]])
+		"variant":
+			_status("Added to your %s parries as '%s', and still an attack. It plays when a note's Response names it." % [e["dir"], res.name])
+		_:
+			_status("Action %d is already in your %s parries." % [cur_id, e["dir"]])
+	_changed()
+
+
 # every attack's animation also becomes your parry for its direction (the first is the default, the rest are variants)
 func _on_attacks_as_parries():
 	var n = 0
@@ -1471,6 +1529,7 @@ func _on_assign():
 				Builder.set_role(mapping, "idle", cur_id, from_i, to_i, "loop")
 			else:
 				Builder.set_idle(mapping, cur_id)
+			_apply_lift(["idle"], from_i if ranged else 0, to_i if ranged else -1)
 			_status("Action %d%s is now the idle loop." % [cur_id, where])
 		1:
 			var manual = strike_check.pressed
@@ -1534,16 +1593,19 @@ func _on_assign():
 			var contact = [int(cfrom_spin.value), int(cto_spin.value)] if (ranged and contact_check.pressed) else null
 			if not _assign_slots(slots, vf, vt, "loop" if end_opt.selected == 1 else "hold", contact):
 				return
+			_apply_lift(slots, vf, vt)
 		3:
 			var end = "loop" if end_opt.selected == 1 else "hold"
 			if ranged:
 				Builder.set_role(mapping, "stagger", cur_id, from_i, to_i, end)
 			else:
 				Builder.set_stagger(mapping, cur_id, end)
+			_apply_lift(["stagger"], from_i if ranged else 0, to_i if ranged else -1)
 			_status("Action %d%s is now the defeated animation (%s)." % [cur_id, where, "loops" if end == "loop" else "holds its last frame"])
 		5:
 			if not _assign_slots([MOVE_CHOICES[move_opt.selected][1]], from_i if ranged else 0, to_i if ranged else -1, "loop" if end_opt.selected == 1 else "hold", null):
 				return
+			_apply_lift([MOVE_CHOICES[move_opt.selected][1]], from_i if ranged else 0, to_i if ranged else -1)
 		4:
 			var pid = _proj_name()
 			if not Builder.valid_projectile_id(pid):
@@ -1557,6 +1619,126 @@ func _on_assign():
 				Builder.set_projectile_part(mapping, pid, part, cur_id)
 			_status("Action %d%s is now the %s of projectile '%s'." % [cur_id, where, part, pid])
 	_changed()
+
+
+# the slots the Assign button would fill now, for the height controls
+func _lift_slots():
+	match role_opt.selected:
+		0:
+			return ["idle"]
+		2:
+			return POSE_CHOICES[slot_opt.selected][1]
+		3:
+			return ["stagger"]
+		5:
+			return [MOVE_CHOICES[move_opt.selected][1]]
+	return []
+
+
+# shows the jump already saved for this action in the chosen slot (no height, and a usual shape ready, when none)
+func _load_lift():
+	if lift_box == null:
+		return
+	var slots = _lift_slots()
+	lift_box.visible = not slots.empty()
+	var found = null
+	for s_ in slots:
+		for r in [Builder.role_of(mapping, s_)] + Array(Builder.variants_of(mapping, s_)):
+			if found == null and r != null and str(r["action"]) == str(cur_id) and r.has("lift"):
+				found = r
+	var last = max((cur_action.frames.size() - 1) if cur_action != null else 0, 0)
+	var v = {"lift": 0, "lift_take": 0, "lift_apex": int(last * 0.4), "lift_from": int(ceil(last * 0.7)), "lift_land": 0}
+	var down = true
+	if found != null:
+		for k in v:
+			v[k] = found.get(k, v[k])
+		down = bool(found.get("lift_down", true))
+		if not found.has("lift_take") and str(found.get("lift_shape", "jump")) == "held":
+			v = {"lift": found.lift, "lift_take": 0, "lift_apex": 0, "lift_from": last + 1, "lift_land": found.lift}
+			down = false
+	_setting_lift = true
+	for k in v:
+		lift_spins[k].value = float(v[k])
+	lift_down.pressed = down
+	_setting_lift = false
+	_update_lift_preview()
+
+
+func _lift_values():
+	var out = {}
+	for k in lift_spins:
+		out[k] = int(lift_spins[k].value)
+	out["lift_down"] = lift_down.pressed
+	return out
+
+
+func _apply_lift(slots, vf, vt):
+	for s_ in slots:
+		Builder.set_lift(mapping, s_, cur_id, vf, vt, _lift_values())
+
+
+func _on_lift_changed(_v = null):
+	if not _setting_lift:
+		_update_lift_preview()
+
+
+func _on_lift_own():
+	var js = src.jump_stats() if src != null else {}
+	if js.empty():
+		_status("No jump constants were found in this fighter's .cns: type a height instead.", false)
+		return
+	lift_spins["lift"].value = int(round(js["peak"]))
+
+
+func _on_lift_float():
+	_setting_lift = true
+	if lift_spins["lift"].value <= 0:
+		lift_spins["lift"].value = 80
+	lift_spins["lift_take"].value = 0
+	lift_spins["lift_apex"].value = 0
+	lift_spins["lift_from"].value = (cur_action.frames.size()) if cur_action != null else 1
+	lift_spins["lift_land"].value = lift_spins["lift"].value
+	lift_down.pressed = false
+	_setting_lift = false
+	_update_lift_preview()
+
+
+# the jump of a pose or movement slot: in its own filmstrip, and the big preview raised to the current frame's height
+func _update_slot_jump():
+	if lift_view == null or lift_box == null or not lift_box.visible or cur_action == null or src == null:
+		return false
+	var v = _lift_values()
+	var n = cur_action.frames.size()
+	var last = n - 1
+	if range_check != null and range_check.pressed:
+		last = int(min(last, to_spin.value))
+	var heights = []
+	for i in range(n):
+		heights.append(Builder.jump_height(v, float(i), float(last)))
+	var from = int(clamp(v.lift_from, 0, n))
+	var rise = []
+	var land = []
+	for i in range(n):
+		(rise if i < from else land).append(i)
+	lift_view.profile = heights
+	lift_view.set_data(src, cur_action, {"startup": rise, "contact": [], "recovery": land},
+		{"peak": v.lift, "land": v.lift_land, "takeoff": v.lift_take, "apex": v.lift_apex}, v.lift_apex,
+		_reference_height(), 0.0, 0.0, 0.0, float(mapping.get("scale", 1.0)), int(scrub.value))
+	if (v.lift <= 0 and v.lift_land <= 0) or preview == null:
+		return false
+	var track = []
+	for i in range(n):
+		track.append({"i": i, "h": heights[i], "color": Color(0.45, 0.75, 1.0) if i < from else Color(0.5, 0.9, 0.55)})
+	var own_h = max(_reference_height(), 1.0)
+	var top = max(v.lift, v.lift_land)
+	var fit = preview.fit_zoom(top + own_h * 1.1)
+	if fit < zoom_slider.value:
+		preview.zoom = fit
+		_lift_zoom_on = true
+	preview.set_lift(true, heights[int(clamp(scrub.value, 0, n - 1))], null, own_h,
+		[{"h": float(top), "color": Color(1.0, 0.85, 0.3), "text": "peak %d px" % top}], track, int(scrub.value))
+	overlay.update()
+	return true
 
 
 # Gives every slot of the group this animation (frames vf to vt of the action on screen): a default when the slot has none, otherwise a
@@ -1959,6 +2141,8 @@ func _update_leap_view():
 func _update_lift_preview():
 	if preview == null or src == null or cur_action == null:
 		return
+	if _update_slot_jump():
+		return
 	var on = false
 	if leap_view != null and leap_view.action != null and atk_box.visible and (peak_spin.value > 0 or land_spin.value > 0):
 		on = true
@@ -2151,6 +2335,15 @@ func _run_scan(def_path):
 
 # Builds the fighter into user://preview (the real build folder is not touched) and plays a sample chart with it
 # in a small window, with autoplay on, so a mapping can be judged without leaving the mapper.
+func _on_proj_preview():
+	var pid = _proj_name()
+	if not mapping.get("projectiles", {}).has(pid):
+		_status("Assign an action to the projectile '%s' first." % pid, false)
+		return
+	_preview_focus = pid
+	_on_preview_fight()
+
+
 func _on_preview_fight():
 	if src == null:
 		return
@@ -2173,7 +2366,8 @@ func _on_preview_fight():
 		if player == null:
 			_status("This fighter is enemy-only and no player fighter was found to fight it. Build one that can be the player first, or set this one to 'Either'.", false)
 			return
-	preview_dialog.open_with(enemy, player)
+	preview_dialog.open_with(enemy, player, self, _preview_focus)
+	_preview_focus = ""
 	preview_dialog.popup_centered()
 	_status("Previewing with autoplay. Untick it in the window to watch the fighter respond to nobody.")
 

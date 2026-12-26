@@ -1,0 +1,41 @@
+{
+	"auto_kiai": true,
+	"events": [
+		{
+			"t": 1.29,
+			"type": "lines",
+			"dur": 1,
+			"strength": 0.6,
+			"color": "a81b1b"
+		},
+		{
+			"t": 3.84,
+			"type": "flash",
+			"dur": 0.3,
+			"strength": 0.6,
+			"color": "ffffff"
+		},
+		{
+			"t": 6.54,
+			"type": "zoom",
+			"dur": 1.5,
+			"strength": 0.6,
+			"color": "a81b1b"
+		},
+		{
+			"t": 12.01,
+			"type": "aura",
+			"dur": 4,
+			"strength": 0.6,
+			"color": "a81b1b",
+			"target": "enemy"
+		},
+		{
+			"t": 15.79,
+			"type": "background",
+			"dur": 4,
+			"strength": 0.6,
+			"color": "a81b1b"
+		}
+	]
+}

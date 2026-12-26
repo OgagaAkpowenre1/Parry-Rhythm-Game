@@ -342,3 +342,26 @@ Not seen on screen: the combo window's layout at your window size, how the box s
    chat has changed those five files, apply the diff by hand: every hunk is a self-contained hook.
 2. Open the project in the editor once so it registers the two new `class_name`s in `project.godot`.
 3. `godot --path <project> -s tests/t_cinematic.gd -- <dir from make_test_fighter.py>`.
+
+## Combos as data, templates and chains (seventh pass)
+
+### Into the fighter data
+- Attack clips remember their `move` (the mapped attack's name, which is the built move's name) and `dir`. `ComboTime` (new, `combo_time.gd`, depends on nothing but the imported source) holds the combo timing the preview uses (`build`, `natural_seconds`, `segment_at`) and adds
+  `contact_time` (when an attack clip's startup frames have played) and `moves_of(src, clips, hold, names)`. `ComboKit` now delegates its timing to it, so the preview and the builder can never disagree, and the builder does not depend on the preview's code.
+- `MugenBuilder.build_combos(src, m)`: for each combo in `mapping.combos`, its attacks and when each lands: `{name: {"moves": [{"move", "dir", "at"}], "span": seconds}}`, `at` = seconds after the FIRST attack lands (the clip timing, including the pauses and runs between, any speed or length change, and a squeeze to fit).
+  A clip whose attack is no longer mapped is dropped, and a combo needs two or more attacks to be carried; `notes()` says what was left out and why. `build()` writes `character.json` -> `combos` and reports the count.
+- `CharacterPack.combos`, `combo_names()`; moves the character does not have are skipped when it loads (and a combo left with fewer than two is dropped). Run, dash, dodge and other non-attack clips are NOT exported: the enemy's footwork between blows is already staged by the planner.
+- The Combos window says whether the combo will be carried ("needs two or more attacks"). **Rebuild a fighter after editing a combo** for the game and the recorder to see it.
+
+### Templates and chains in the tap recorder
+- **K** opens a list of the enemy's combos, each offered twice: **Stamp as notes** (a template: ordinary notes at the playhead with the combo's moves, directions and gaps, which you can then select, nudge, change or delete like any others) and **Stamp as a CHAIN**.
+- A chain is the same notes plus a shared `"chain"` id (`name#1`, `name#2` ... saved in the chart file; the loader and `MoveKit.prepare` keep it). **Y** chains the selected notes (two or more), **Shift+Y** unchains them: so any notes can be a chain, not only stamped combos.
+- **What a chain does** (`ChoreoKit._chained`, `_stays`): between two notes of the same chain the enemy stays at striking range however far apart they are, instead of backing off and coming in again. The four places that used the gap rule (`dense_gap`) all use `_stays` now: the approach, the retreat, the leap's drop and the previous blow's departure. With a chain stamped from a combo, the moves and timing are exactly those previewed.
+- The timeline draws a cyan bracket under a chain's notes; the right-hand panel says "chain NAME (note 2 of 3)" for a single note and counts chained notes in a selection; the F1 sheet lists K, Y and Shift+Y and now scrolls (it had outgrown a small window).
+- Not included: saving selected notes AS a new combo from the recorder (combos are authored in the mapper), and nothing yet plays a chain's notes differently in the ghost trail or camera (they work from the notes as usual).
+
+### Tests
+`t_chain.gd` (39): the contact times (including after a squeeze, and with a removed attack), what the builder writes and the pack reads (and drops), the planner (a 4 s gap: the enemy keeps 300 of 300 inside a chain, backs off without one, two different chains are not one), the recorder (stamp as notes, as a chain, ids, saving and loading the chart, Y / Shift+Y, the panel, the menu with and without combos, the scrolling help sheet).
+All other suites pass: 46 + 42 + 19 + 7 + 64 + 44 + 41 + 51. 4b's own suite still has to be run in the real project.
+
+Merged later into the newer build: the recorder key is J (K is the movement panel).

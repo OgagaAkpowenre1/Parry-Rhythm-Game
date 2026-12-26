@@ -30,6 +30,7 @@ var ref_h = 0.0             # the reference figure's height (sprite px); 0 = the
 var jump_px = 0.0           # the fighter's own jump height from its .cns (sprite px), 0 = unknown
 var stage_h = 0.0           # how high the game's screen is above the ground, in sprite px (0 = do not show)
 var scale_game = 1.0        # sprite px -> game px, to show both
+var profile = null          # heights by frame number, for the jumps of poses and movement (else the attack leap's own)
 var cur_frame = -1          # the frame the mapper's scrubber is on
 
 
@@ -56,6 +57,8 @@ func set_data(p_src, p_action, p_parts, p_air, p_anti, p_own_h, p_ref_h, p_jump,
 # the height (sprite px) of frame i of the action: wind-up frames by the leap's profile, the strike at `land`, the landing coming
 # down when air.descend is set
 func height_of_frame(i):
+	if profile != null:
+		return float(profile[i]) if i < profile.size() else 0.0
 	var n = parts["startup"].size()
 	var peak = float(air.get("peak", 0))
 	var land = float(air.get("land", 0))
@@ -171,7 +174,7 @@ func _draw():
 
 	# brackets under the ground: wind-up, strike, landing
 	var yb = ground + 8.0
-	_bracket(f, x0, dx, 0, n_up, yb, COL_WIND, "wind-up")
+	_bracket(f, x0, dx, 0, n_up, yb, COL_WIND, "wind-up" if profile == null else "rise")
 	_bracket(f, x0, dx, n_up, n_con, yb, COL_STRIKE, "strike")
 	_bracket(f, x0, dx, n_up + n_con, n_all - n_up - n_con, yb, COL_LAND, "landing")
 

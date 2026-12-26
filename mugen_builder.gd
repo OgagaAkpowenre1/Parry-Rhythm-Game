@@ -67,6 +67,7 @@ extends Reference
 #   recovery = frames after the last attack-box frame
 # `anticipation` is the startup frame the enemy holds while the player reads the attack.
 
+const ComboTime = preload("res://combo_time.gd")
 const DIRS = ["up", "side", "down"]
 const REC_FRAMES = 4
 const IDLE_SLOTS_PER_SEC = 24.0
@@ -159,6 +160,84 @@ static func upgrade_mapping(m):
 			e["name"] = free_attack_name(m, str(e.get("dir", "side")))
 	m["version"] = MAPPING_VERSION
 	return m
+
+
+# ---- height -------------------------------------------------------------------------------------------
+# Any slot's animation (pose, movement, idle, defeated, a variant) may be raised: its entry carries "lift" (sprite px, before the
+# scale) and "lift_shape": "jump" (up and down across the frames) or "held" (that high all the way). The builder moves the picture
+# itself, so the fight, the previews and the ghosts all show it. (Attacks have their own leap, "air".)
+
+# A jump described like an attack's leap: "lift" (peak px), "lift_take" (frame where the feet leave the ground),
+# "lift_apex" (highest frame), "lift_from" (first landing frame), "lift_land" (px up when landing starts), "lift_down"
+# (come down across the landing frames). Frame numbers are the action's. `last` is the slot's last frame.
+static func jump_height(r, x, last):
+	var peak = float(r.get("lift", 0.0))
+	var land = float(r.get("lift_land", 0.0))
+	peak = max(peak, land)
+	if peak <= 0.0:
+		return 0.0
+	var take = float(r.get("lift_take", 0))
+	var apex = max(float(r.get("lift_apex", take)), take)
+	var from = max(float(r.get("lift_from", last + 1)), apex + 1.0)
+	if x < apex:
+		if x <= take:
+			return 0.0
+		var s = (x - take) / (apex - take)
+		return peak * (1.0 - (1.0 - s) * (1.0 - s))
+	if x < from:
+		var s2 = (x - apex) / max(from - apex, 1.0)
+		return peak + (land - peak) * s2 * s2
+	if not bool(r.get("lift_down", false)):
+		return land
+	var u = clamp((x - from + 1.0) / max(last - from + 1.0, 1.0), 0.0, 1.0)
+	return land * (1.0 - u * u)
+
+
+# px frame `i` of the `n` the slot plays is raised; `first` is the action frame number of its first one
+static func lift_at(r, i, n, first = 0):
+	if r.has("lift_take"):
+		return jump_height(r, float(first + i), float(first + n - 1))
+	var h = float(r.get("lift", 0.0))          # mappings saved before the frame controls
+	if h <= 0.0:
+		return 0.0
+	if str(r.get("lift_shape", "jump")) == "held":
+		return h
+	var u = (i + 0.5) / max(float(n), 1.0)
+	return h * 4.0 * u * (1.0 - u)
+
+
+static func _raised(fr, h):
+	if h < 0.5:
+		return fr
+	var up = fr.duplicate()
+	up.y = int(round(fr.y - h))
+	return up
+
+
+# the height of a pose's still picture, action frame `i`
+static func _pose_lift(r, a, rng, i):
+	if not r.has("lift_take"):
+		return float(r.get("lift", 0.0))
+	var last = rng[1] if rng[1] > rng[0] else a.frames.size() - 1
+	return jump_height(r, float(i), float(last))
+
+
+# sets the height of the slot's entry that plays frames from_i..to_i of action aid, default or variant. `jump` holds the
+# "lift..." keys (see jump_height); no height in it removes them.
+const LIFT_KEYS = ["lift", "lift_shape", "lift_take", "lift_apex", "lift_from", "lift_land", "lift_down"]
+
+
+static func set_lift(m, slot, aid, from_i, to_i, jump):
+	for r in [role_of(m, slot)] + Array(variants_of(m, slot)):
+		if not _same_range(r, str(int(aid)), from_i, to_i):
+			continue
+		for k in LIFT_KEYS:
+			r.erase(k)
+		if float(jump.get("lift", 0.0)) > 0.0 or float(jump.get("lift_land", 0.0)) > 0.0:
+			for k in jump:
+				r[k] = jump[k]
+		return true
+	return false
 
 
 # ---- roles -------------------------------------------------------------------------------------------
@@ -1216,8 +1295,46 @@ static func _role_problems(src, label, r, is_pose = false):
 
 
 # things worth knowing that do not stop a build
+# The combos the character carries (character.json "combos"): for each combo, its attacks and when each lands, in seconds after the FIRST
+# one lands (the timing is the preview's, ComboTime). A clip whose attack has since been removed is dropped; a combo needs at least two attacks.
+# {name: {"moves": [{"move", "dir", "at"}], "span": seconds}}
+static func build_combos(src, m):
+	var out = {}
+	var cs = m.get("combos", {})
+	if typeof(cs) != TYPE_DICTIONARY:
+		return out
+	var names = {}
+	for e in m.get("attacks", []):
+		names[str(e["name"])] = true
+	for cname in cs:
+		var combo = cs[cname]
+		if typeof(combo) != TYPE_DICTIONARY:
+			continue
+		var moves = ComboTime.moves_of(src, combo.get("clips", []), float(m.get("hold_seconds", 0.2)), names)
+		if moves.size() < 2:
+			continue
+		out[str(cname)] = {"moves": moves, "span": moves[moves.size() - 1]["at"]}
+	return out
+
+
 static func notes(src, m):
 	var out = []
+	var cs = m.get("combos", {})
+	if typeof(cs) == TYPE_DICTIONARY:
+		var built = build_combos(src, m)
+		var names = {}
+		for e in m.get("attacks", []):
+			names[str(e["name"])] = true
+		for cname in cs:
+			var clips = cs[cname].get("clips", []) if typeof(cs[cname]) == TYPE_DICTIONARY else []
+			var gone = 0
+			for c in clips:
+				if c.get("kind", "") == "attack" and not names.has(str(c.get("move", ""))):
+					gone += 1
+			if gone > 0:
+				out.append("Combo '%s': %d attack clip(s) no longer match a mapped attack and are left out of the character's combo" % [str(cname), gone])
+			if not built.has(str(cname)) and not clips.empty():
+				out.append("Combo '%s' has fewer than two attacks, so the character does not carry it (it is still there to preview)" % str(cname))
 	if role_of(m, "walk_fwd") == null and role_of(m, "walk_back") == null and role_of(m, "run") == null and role_of(m, "run_back") == null:
 		out.append("No walk or run is assigned (Movement in the mapper): when the fighters move they slide in their idle pose")
 	elif role_of(m, "walk_fwd") == null:
@@ -1352,7 +1469,7 @@ static func build(src, m, out_dir):
 	for k in range(n_idle):
 		var fi = src.frame_index_at(ia, (k + 0.5) / float(n_idle) * orig_period, hold)
 		var id = "idle_%02d" % k
-		frames[id] = _spec(specs, ia.frames[fi])
+		frames[id] = _spec(specs, _raised(ia.frames[fi], lift_at(role_of(m, "idle"), fi, ia.frames.size(), ia.get("first", 0))))
 		idle_ids.append(id)
 	frames["idle"] = frames["idle_00"]
 	var idle_loop_start = loop_start_slot(src, ia, n_idle, hold)
@@ -1367,7 +1484,7 @@ static func build(src, m, out_dir):
 		var a = src.action(pr["action"])
 		var prng = role_range(src, pr)
 		var k = role_parts(src, pr)["contact"][0]
-		frames[slot] = _spec(specs, a.frames[k])
+		frames[slot] = _spec(specs, _raised(a.frames[k], _pose_lift(pr, a, prng, k)))
 		var after = []
 		if prng[1] > prng[0]:
 			for i in range(k + 1, prng[1] + 1):
@@ -1379,7 +1496,10 @@ static func build(src, m, out_dir):
 			var fi = k
 			if not after.empty():
 				fi = after[int(j * after.size() / float(REC_FRAMES))]
-			frames["rec_%s_%d" % [slot, j]] = _spec(specs, a.frames[fi])
+			var down = _pose_lift(pr, a, prng, fi)
+			if not pr.has("lift_take") and str(pr.get("lift_shape", "jump")) != "held":
+				down = float(pr.get("lift", 0.0)) * (1.0 - float(j + 1) / REC_FRAMES)
+			frames["rec_%s_%d" % [slot, j]] = _spec(specs, _raised(a.frames[fi], down))
 
 	# stagger: the whole action plays when the enemy's rhythm breaks (enemy only)
 	var stagger_doc = {}
@@ -1391,7 +1511,7 @@ static func build(src, m, out_dir):
 		var slist = []
 		for i in range(sa.frames.size()):
 			var sid = "stagger_%02d" % i
-			frames[sid] = _spec(specs, sa.frames[i])
+			frames[sid] = _spec(specs, _raised(sa.frames[i], lift_at(sr, i, sa.frames.size(), sa.get("first", 0))))
 			slist.append({"f": sid, "d": src.frame_seconds(sa.frames[i], hold) / ssp})
 		frames["stagger"] = frames["stagger_%02d" % (sa.frames.size() - 1)]   # a still, for older versions of the game
 		stagger_doc = {"frames": slist, "loop": str(sr.get("end", "hold")) == "loop",
@@ -1468,7 +1588,10 @@ static func build(src, m, out_dir):
 		var alist = []
 		for i in range(rsl.frames.size()):
 			var fid = "%d_%d" % [int(rr["action"]), rsl.first + i]
-			frames[fid] = _spec(specs, rsl.frames[i])
+			var up = lift_at(rr, i, rsl.frames.size(), rsl.first)
+			if up >= 0.5:
+				fid += "^%d" % int(round(up))                  # a raised copy: the same frame may be used on the ground elsewhere
+			frames[fid] = _spec(specs, _raised(rsl.frames[i], up))
 			alist.append({"f": fid, "d": src.frame_seconds(rsl.frames[i], hold) / rsp})
 		anims[role] = {"frames": alist, "loop": str(rr.get("end", "hold")) == "loop", "loop_start": loop_start_of(rsl)}
 		if POSE_SLOTS.has(role):
@@ -1499,7 +1622,10 @@ static func build(src, m, out_dir):
 			var vlist = []
 			for i in range(vsl.frames.size()):
 				var vfid = "%d_%d" % [int(v["action"]), vsl.first + i]
-				frames[vfid] = _spec(specs, vsl.frames[i])
+				var vup = lift_at(v, i, vsl.frames.size(), vsl.first)
+				if vup >= 0.5:
+					vfid += "^%d" % int(round(vup))
+				frames[vfid] = _spec(specs, _raised(vsl.frames[i], vup))
 				var vd = src.frame_seconds(vsl.frames[i], hold) / vsp
 				if vsl.frames.size() == 1:
 					vd = max(vd, hold)
@@ -1598,6 +1724,9 @@ static func build(src, m, out_dir):
 		doc["dodge"] = dd
 	if str(m.get("temperament", "")) != "":
 		doc["temperament"] = str(m["temperament"])
+	var combos = build_combos(src, m)
+	if not combos.empty():
+		doc["combos"] = combos
 	if not pj["projectiles"].empty():
 		doc["projectiles"] = pj["projectiles"]
 	var f = File.new()
@@ -1607,7 +1736,7 @@ static func build(src, m, out_dir):
 	f.close()
 	return {"ok": true, "problems": [], "dir": out_dir, "json": out_dir + "/character.json",
 			"frames": frames.size(), "files": count, "canvas": Vector2(_canvas_px(cw, scale), _canvas_px(ch, scale)),
-			"projectiles": pj["projectiles"].size(), "projectile_files": pj["files"], "blank_images": baked.get("blank", 0)}
+			"projectiles": pj["projectiles"].size(), "projectile_files": pj["files"], "blank_images": baked.get("blank", 0), "combos": combos.size()}
 
 
 # ---- size: the .def's scale, measuring, fitting to a height -----------------------------------------

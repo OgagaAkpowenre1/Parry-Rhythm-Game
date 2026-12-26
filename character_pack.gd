@@ -41,6 +41,7 @@ var idle_period = 1.0
 var rec_frames = 4
 var moves = {}
 var moves_by_dir = {}          # "up" -> [move ids]; the order of data.move_order (the first is the default), else sorted
+var combos = {}                  # name -> {"moves": [{"move", "dir", "at"}], "span"}: chains set up in the mapper
 var variant_names = {}         # "strike_up" -> ["kick", ...]: the extra animations of a response slot (roles holds "strike_up@kick")
 var muzzle = {}
 var version = 1                # 2 when the file has an "animations" section
@@ -110,6 +111,17 @@ func load_from(json_path) -> bool:
 		if moves[id].get("startup", []).empty():
 			push_warning("CharacterPack: move %s of %s has no startup frames" % [id, name])
 
+	combos = {}
+	var raw = data.get("combos", {})
+	if typeof(raw) == TYPE_DICTIONARY:
+		for cname in raw:
+			var list = []
+			if typeof(raw[cname]) == TYPE_DICTIONARY:
+				for mv in raw[cname].get("moves", []):
+					if typeof(mv) == TYPE_DICTIONARY and moves.has(str(mv.get("move", ""))):    # a move that is not in this character is skipped
+						list.append({"move": str(mv["move"]), "dir": str(mv.get("dir", "")), "at": float(mv.get("at", 0.0))})
+			if list.size() >= 2:
+				combos[str(cname)] = {"moves": list, "span": float(list[list.size() - 1]["at"])}
 	var frames = data.get("frames", {})
 	for id in frames:
 		var tex = _load_texture(base_dir + "/" + frames[id])
@@ -340,6 +352,11 @@ func _check_v2():
 				_warn("move '%s': fire_frame %d is outside its %d frames" % [id, ff, total])
 
 
+# the names of the combos this character carries
+func combo_names():
+	return combos.keys()
+
+
 func has_anim(id):
 	return animations.has(id)
 
@@ -366,9 +383,28 @@ func resolve_pose(pose, note):
 	if want != "" and want in names:
 		return "%s@%s" % [pose, want]
 	var v = int(note.get("variant", 0))
+	if want == "" and v == 0 and note.has("spread"):
+		v = int(note["spread"]) % (names.size() + 1)          # variety.gd: default, then each extra one
 	if want == "" and v > 0 and v <= names.size():
 		return "%s@%s" % [pose, names[v - 1]]
 	return pose
+
+
+# The attack (a move id) this fighter counters with in direction `dir`: the one the note names ("response"), else the
+# direction's attacks in turn (`n` counts counters). Melee attacks are preferred. "" when it has none for that direction.
+func counter_move(dir, note, n):
+	var ids = moves_by_dir.get(dir, [])
+	if ids.empty():
+		return ""
+	var want = str(note.get("response", ""))
+	if want != "" and want in ids:
+		return want
+	var melee = []
+	for id in ids:
+		if not moves[id].has("projectile"):
+			melee.append(id)
+	var list = ids if melee.empty() else melee
+	return list[n % list.size()]
 
 
 # seconds at the start of the animation that a player pose skips (its startup frames), 0 when it has none

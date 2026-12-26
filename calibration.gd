@@ -35,6 +35,9 @@ var spread = 0.0
 
 
 func _ready():
+	if Engine.has_meta("calibration_return"):          # opened from the title: go back there
+		next_scene = Engine.get_meta("calibration_return")
+		Engine.remove_meta("calibration_return")
 	var size = get_viewport_rect().size
 	music = AudioStreamPlayer.new()
 	music.stream = load(TRACK)

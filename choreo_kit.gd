@@ -253,7 +253,7 @@ static func closing(entries, t, cfg, st, tune, calm = false):
 		var done = end_of(entries[prev], cfg)
 		var dense = false
 		if nxt < entries.size() and _closes(entries[nxt], cfg):
-			dense = start_of(entries[nxt], cfg) - done <= tune.dense_gap
+			dense = _stays(entries[prev], entries[nxt], cfg, tune)
 		if dense:
 			back = d                                       # another blow is right behind: stay at striking range
 		else:
@@ -340,7 +340,7 @@ static func _retreat(entries, t, cfg, tune):
 	if prev < 0 or not _closes(entries[prev], cfg) or FightKit.is_fake(entries[prev]):
 		return null
 	var done = end_of(entries[prev], cfg)
-	if nxt < entries.size() and _closes(entries[nxt], cfg) and start_of(entries[nxt], cfg) - done <= tune.dense_gap:
+	if nxt < entries.size() and _closes(entries[nxt], cfg) and _stays(entries[prev], entries[nxt], cfg, tune):
 		return null
 	var e = t - done
 	if e < 0.0 or e >= tune.retreat_time:
@@ -519,7 +519,7 @@ static func _dense_prev(entries, i, cfg, tune):
 	var a = entries[i]
 	var p = entries[i - 1]
 	return _closes(a, cfg) and _closes(p, cfg) and not FightKit.is_fake(p) \
-			and start_of(a, cfg) - end_of(p, cfg) <= tune.dense_gap
+			and _stays(p, a, cfg, tune)
 
 
 # {"c": closing px, "role": "walk_fwd" / "walk_back" / "run" / "run_back" / "neutral" / "window", "d": px covered since the leg
@@ -787,6 +787,17 @@ static func _air_strike_height(a, air, st, t, cfg):
 	return air_descent(air, (e - e0) / max(1.0 - e0, 0.001))
 
 
+# do these two notes belong to the same chain (a "chain" id on both: a combo the author stamped as a chain)?
+static func _chained(p, a):
+	var ch = str(a.get("chain", ""))
+	return ch != "" and ch == str(p.get("chain", ""))
+
+
+# does the enemy stay at striking range between blow `p` and move `a`? Yes when the next one starts within dense_gap, and always inside a chain.
+static func _stays(p, a, cfg, tune):
+	return _chained(p, a) or start_of(a, cfg) - end_of(p, cfg) <= tune.dense_gap
+
+
 # How far the enemy is lifted off the ground at time t (px, up is positive). Pure, like closing().
 static func lift(entries, t, cfg, st, tune):
 	tune = _tune(entries, t, cfg, tune)
@@ -815,7 +826,7 @@ static func lift(entries, t, cfg, st, tune):
 			pair = null                                          # it already touched down during its recovery
 		if pair != null:
 			var done = end_of(entries[prev], cfg)
-			if nxt < entries.size() and start_of(entries[nxt], cfg) - done <= tune.dense_gap:
+			if nxt < entries.size() and _stays(entries[prev], entries[nxt], cfg, tune):
 				back = float(pair.land)                        # another move is right behind: stay up
 			else:
 				var u = clamp((t - done) / tune.retreat_time, 0.0, 1.0)

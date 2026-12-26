@@ -94,6 +94,13 @@ const HOLD_FROM_KEY = 0.35    # holding an arrow key at least this long records 
 const HOLD_ADJUST = 0.05      # step for the - and = keys
 const HOLD_WARN_GAP = 0.6     # warn when a hold ends less than this long before the next attack
 
+# combos the enemy carries (the mapper's Combos): J stamps one at the playhead, as notes or as a CHAIN. Y chains, Shift+Y unchains.
+var combo_menu = null
+const EventsPanel = preload("res://events_panel.gd")
+const EventTrack = preload("res://event_track.gd")
+var event_track = null            # the events' own lane above the timeline
+var events_panel = null           # E: song events
+
 var keys = {KEY_UP: "up", KEY_DOWN: "down", KEY_RIGHT: "side"}
 
 var taps: Array = []            # {"t", "dir", "kind", "fake", "delay", "hold"}, kept sorted by t
@@ -196,6 +203,9 @@ func _ready():
 		_load()
 		_load_phrases()
 
+	# the fighters chosen on the song picker (else the last fight's, else the exported paths)
+	enemy_pack_path = GameSettings.get_pick("rec_enemy", GameSettings.get_pick("enemy", enemy_pack_path))
+	player_pack_path = GameSettings.get_pick("rec_player", GameSettings.get_pick("player", player_pack_path))
 	enemy_pack = CharacterPack.new()
 	player_pack = CharacterPack.new()
 	if not enemy_pack.load_from(enemy_pack_path):
@@ -210,9 +220,9 @@ func _ready():
 		var area = preview_size
 		if area.x <= 0.0 or area.y <= 0.0:
 			# fill everything between the HUD and the timeline
-			var floor_y = vs.y - 168.0
+			var floor_y = vs.y - 168.0 - (EventTrack.H + 2.0)
 			if timeline != null and timeline.get_global_rect().position.y > preview_pos.y + 150.0:
-				floor_y = timeline.get_global_rect().position.y
+				floor_y = timeline.get_global_rect().position.y - (EventTrack.H + 2.0)
 			area = Vector2(vs.x - preview_pos.x, max(150.0, floor_y - preview_bottom_gap - preview_pos.y))
 		stage = load("res://fight_stage.gd").new()
 		add_child(stage)
@@ -236,10 +246,17 @@ func _ready():
 		(ui_host if ui_host != null else self).add_child(movement_panel)
 		movement_panel.connect("changed", self, "_on_movement")
 		movement_panel.setup(_path())
+		stage.set_events(_path())
 		var vs2 = get_viewport().get_visible_rect().size
 		movement_panel.rect_position = Vector2(vs2.x - 370, 60)
 		movement_panel.rect_size = Vector2(360, max(300.0, vs2.y - 240))
 		movement_panel.visible = false
+
+	if timeline:
+		event_track = EventTrack.new()
+		timeline.get_parent().add_child(event_track)
+		event_track.attach(timeline, self)
+		timeline.legend_lift = EventTrack.H + 2.0
 
 	_seek_to(0.0)
 	_sync_timeline()
@@ -431,6 +448,8 @@ func _unhandled_input(event: InputEvent):
 		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
+	if events_panel != null and events_panel.visible:          # its keys are its own: Delete must not remove notes
+		return
 
 	var handled = true
 	match event.scancode:
@@ -520,6 +539,15 @@ func _unhandled_input(event: InputEvent):
 		KEY_L:
 			loop_on = not loop_on
 			_update_ui()
+		KEY_J:
+			_open_combo_menu()
+		KEY_E:
+			_open_events()
+		KEY_Y:
+			if event.shift:
+				_unchain_selected()
+			else:
+				_chain_selected()
 		KEY_C:
 			cues_on = not cues_on
 			GameSettings.set_cues(cues_on)
@@ -1416,6 +1444,17 @@ func _selection_bbcode() -> String:
 	if not warns.empty():
 		lines.append("[color=#%s]! %s[/color]" % [warn, PoolStringArray(warns).join("  ! ")])
 
+	var chain_id = str(sel.get("chain", ""))
+	if chain_id != "":
+		var n_ch = 0
+		var k_ch = 0
+		for tp in taps:
+			if str(tp.get("chain", "")) == chain_id:
+				n_ch += 1
+				if tp.t <= sel.t:
+					k_ch += 1
+		lines.append("[color=#%s]chain[/color] [color=#%s]%s[/color] [color=#%s](note %d of %d, the enemy stays in range)  Shift+Y unchains[/color]" % [dim, accent, chain_id, dim, k_ch, n_ch])
+
 	var pi = PhraseKit.index_at(phrases, float(sel.t))
 	if pi >= 0:
 		var pst = str(phrases[pi].get("style", "duel"))
@@ -1449,12 +1488,14 @@ func _multi_bbcode() -> String:
 			kinds.dodge += 1
 		if tp.hold > 0.0:
 			kinds.hold += 1
+		if str(tp.get("chain", "")) != "":
+			kinds["chained"] = kinds.get("chained", 0) + 1
 	var parts = []
 	for d in ["up", "side", "down"]:
 		if dirs[d] > 0:
 			parts.append("%d %s" % [dirs[d], d])
-	for k in ["parry", "dodge", "feint", "hold"]:
-		if kinds[k] > 0:
+	for k in ["parry", "dodge", "feint", "hold", "chained"]:
+		if kinds.get(k, 0) > 0:
 			parts.append("%d %s" % [kinds[k], k])
 	var touched = PhraseKit.phrases_of(phrases, taps, idx)
 	var styles = []
@@ -1616,12 +1657,15 @@ func _build_help():
 	if ui_font != null:
 		help_panel.theme = hud.theme
 
+	var outer = VBoxContainer.new()
+	outer.add_constant_override("separation", 10)
+	help_panel.add_child(outer)
 	var root = VBoxContainer.new()
 	root.add_constant_override("separation", 10)
-	help_panel.add_child(root)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var top = HBoxContainer.new()
-	root.add_child(top)
+	outer.add_child(top)
 	var title = Label.new()
 	title.text = "KEYBOARD SHORTCUTS"
 	title.add_color_override("font_color", UI_TEXT)
@@ -1669,6 +1713,12 @@ func _build_help():
 	_help_row(c1, "Drag edge", "Drag a phrase's edge on its coloured band to resize it")
 	_help_row(c1, "'", "Join this phrase to the previous one")
 
+	_help_head(c1, "COMBOS  (from the mapper's Combos)")
+	_help_row(c1, "E", "Song events (their lane sits above the timeline; drag, resize, Delete)")
+	_help_row(c1, "J", "Stamp a combo at the playhead: as notes, or as a chain")
+	_help_row(c1, "Y", "Chain the selected notes: the enemy stays in range")
+	_help_row(c1, "Shift + Y", "Take the selected notes out of their chains")
+
 	_help_head(c2, "SELECTED NOTE  (click one on the timeline first)", true)
 	_help_row(c2, "Arrow", "Change direction (paused, or looping)")
 	_help_row(c2, "1 / 2 / 3 / 4", "Either / parry / dodge / feint")
@@ -1695,9 +1745,17 @@ func _build_help():
 	_help_row(c2, "I", "Note window: pick move and answer")
 	_help_row(c2, "F1", "This sheet")
 
+	var sc = ScrollContainer.new()
+	sc.scroll_horizontal_enabled = false
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.rect_min_size = Vector2(0, max(h - 96.0, 120.0))
+	sc.add_child(root)
+	outer.add_child(sc)
+
 	help_panel.visible = false
 	_hud_host.add_child(help_panel)
-	_ignore_mouse(help_panel)
+	_ignore_mouse(top)
+	_ignore_mouse(root)
 
 
 # ---- phrases ---------------------------------------------------------------------------------------------------
@@ -1881,3 +1939,130 @@ func _save(quiet: bool = false):
 	for a in taps:
 		print('\t{"t": %.3f, "dir": "%s", "kind": "%s", "fake": %s, "delay": %.2f, "hold": %.2f},' % [
 			a.t, a.dir, a.kind, str(a.fake).to_lower(), a.delay, a.hold])
+
+
+# ---- combos ----------------------------------------------------------------------------------------------------
+
+func _open_combo_menu():
+	if enemy_pack == null:
+		return
+	if combo_menu == null:
+		combo_menu = PopupMenu.new()
+		add_child(combo_menu)
+		combo_menu.connect("id_pressed", self, "_on_combo_menu")
+	combo_menu.clear()
+	var names = enemy_pack.combo_names()
+	if names.empty():
+		combo_menu.add_item("This fighter has no combos yet (make them in the mapper: Combos, then build)", 1000)
+		combo_menu.set_item_disabled(0, true)
+	else:
+		for i in range(names.size()):
+			var cb = enemy_pack.combos[names[i]]
+			var info = "%s   (%d hits, %.2f s)" % [names[i], cb["moves"].size(), float(cb["span"])]
+			combo_menu.add_item("Stamp as notes:   " + info, i * 2)
+			combo_menu.add_item("Stamp as a CHAIN:   " + info, i * 2 + 1)
+	combo_menu.popup_centered()
+
+
+func _on_combo_menu(id):
+	if id >= 1000:
+		return
+	var names = enemy_pack.combo_names()
+	var idx = id / 2
+	if idx < names.size():
+		_insert_combo(names[idx], id % 2 == 1)
+
+
+# the next unused chain id with this prefix ("name#1", "name#2" ...)
+func _new_chain_id(prefix: String) -> String:
+	var top = 0
+	for tap in taps:
+		var ch = str(tap.get("chain", ""))
+		if ch.begins_with(prefix + "#"):
+			top = max(top, int(ch.substr(prefix.length() + 1)))
+	return "%s#%d" % [prefix, top + 1]
+
+
+# Puts a combo's notes on the timeline starting at the playhead, with the moves and the gaps the combo has. As a chain the notes also share a
+# "chain" id, which the choreography reads as one unit (the enemy stays in range from the first to the last).
+func _insert_combo(cname: String, as_chain: bool) -> int:
+	var cb = enemy_pack.combos.get(cname, null)
+	if cb == null:
+		return 0
+	var base = max(song_time(), 0.0)
+	var cid = _new_chain_id(cname) if as_chain else ""
+	var added = []
+	for mv in cb["moves"]:
+		var tap = {"t": stepify(base + float(mv["at"]), 0.001), "dir": str(mv["dir"]), "kind": "either", "delay": 0.0, "hold": 0.0, "fake": false, "move": str(mv["move"])}
+		if as_chain:
+			tap["chain"] = cid
+		taps.append(tap)
+		added.append(tap)
+	taps.sort_custom(self, "_cmp_tap")
+	selected_set = []
+	for tap in added:
+		var k = _index_of(tap)
+		if k != -1 and not selected_set.has(k):
+			selected_set.append(k)
+	selected_set.sort()
+	selected_tap_index = selected_set[selected_set.size() - 1] if not selected_set.empty() else -1
+	_changed()
+	_flash("%s: %d NOTES %s" % [cname.to_upper(), added.size(), "AS A CHAIN" if as_chain else "STAMPED"])
+	return added.size()
+
+
+# Y: the selected notes become a chain
+func _chain_selected():
+	var idx = _targets()
+	if idx.size() < 2:
+		_flash("SELECT TWO OR MORE NOTES TO CHAIN (DRAG A BOX OVER THEM)")
+		return
+	var cid = _new_chain_id("chain")
+	for i in idx:
+		taps[i]["chain"] = cid
+	_flash("%d NOTES CHAINED: THE ENEMY STAYS IN RANGE THROUGH THEM" % idx.size())
+	_changed()
+
+
+# Shift+Y: take the selected notes out of their chains
+func _unchain_selected():
+	var n = 0
+	for i in _targets():
+		if taps[i].has("chain"):
+			taps[i].erase("chain")
+			n += 1
+	if n > 0:
+		_flash("%d NOTES UNCHAINED" % n)
+		_changed()
+
+
+# ---- song events --------------------------------------------------------------------------------------
+
+func _open_events():
+	if events_panel == null:
+		events_panel = EventsPanel.new()
+		(_hud_host if _hud_host != null else self).add_child(events_panel)
+	events_panel.open_for(self)
+
+
+func refresh_events():
+	if event_track != null:
+		event_track.reload()
+	if stage != null:
+		stage.set_events(_path())
+
+
+func events_edited_on_track():
+	refresh_events()
+	if events_panel != null and events_panel.visible:
+		events_panel.open_for(self)
+
+
+# double click on the lane: the editor window, on that event
+func edit_event(e):
+	_open_events()
+	for i in range(events_panel.doc.events.size()):
+		var other = events_panel.doc.events[i]
+		if abs(float(other.t) - float(e.t)) < 0.005 and other.type == e.type:
+			events_panel.list.select(i)
+			events_panel._on_select(i)
