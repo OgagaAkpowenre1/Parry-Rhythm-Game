@@ -2,18 +2,32 @@
 	"auto_kiai": true,
 	"events": [
 		{
-			"t": 1.29,
+			"t": 0.69,
 			"type": "lines",
 			"dur": 1,
 			"strength": 0.6,
 			"color": "a81b1b"
 		},
 		{
-			"t": 3.84,
-			"type": "flash",
-			"dur": 0.3,
+			"t": 1.9,
+			"type": "bars",
+			"dur": 4,
 			"strength": 0.6,
 			"color": "ffffff"
+		},
+		{
+			"t": 4.04,
+			"type": "flash",
+			"dur": 1.17,
+			"strength": 0.6,
+			"color": "ffffff"
+		},
+		{
+			"t": 6.24,
+			"type": "background",
+			"dur": 40,
+			"strength": 0.6,
+			"color": "17c3de"
 		},
 		{
 			"t": 6.54,

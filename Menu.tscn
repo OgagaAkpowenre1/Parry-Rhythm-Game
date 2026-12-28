@@ -32,11 +32,19 @@ text = "SONG"
 align = 1
 
 [node name="Songs" type="ItemList" parent="Centre/Box/Cols/SongCol"]
-rect_min_size = Vector2( 250, 260 )
+rect_min_size = Vector2( 250, 170 )
+size_flags_vertical = 3
+
+[node name="MapsHead" type="Label" parent="Centre/Box/Cols/SongCol"]
+text = "MAP"
+align = 1
+
+[node name="Maps" type="ItemList" parent="Centre/Box/Cols/SongCol"]
+rect_min_size = Vector2( 250, 120 )
 size_flags_vertical = 3
 
 [node name="Info" type="Label" parent="Centre/Box/Cols/SongCol"]
-rect_min_size = Vector2( 250, 190 )
+rect_min_size = Vector2( 250, 110 )
 autowrap = true
 clip_text = true
 
@@ -99,7 +107,9 @@ text = "Show drafts"
 
 [node name="ImportDialog" parent="." instance=ExtResource( 2 )]
 
-[connection signal="item_selected" from="Centre/Box/Cols/SongCol/Songs" to="." method="_on_pick"]
+[connection signal="item_selected" from="Centre/Box/Cols/SongCol/Songs" to="." method="_on_song"]
+[connection signal="item_selected" from="Centre/Box/Cols/SongCol/Maps" to="." method="_on_pick"]
+[connection signal="item_activated" from="Centre/Box/Cols/SongCol/Maps" to="." method="_on_activated"]
 [connection signal="item_selected" from="Centre/Box/Cols/EnemyCol/Enemies" to="." method="_on_pick"]
 [connection signal="item_selected" from="Centre/Box/Cols/YouCol/Players" to="." method="_on_pick"]
 [connection signal="item_activated" from="Centre/Box/Cols/SongCol/Songs" to="." method="_on_activated"]

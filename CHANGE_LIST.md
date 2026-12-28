@@ -101,3 +101,8 @@ Still to do: attack effects (sparks on melee attacks).
 
 ## Big-build warning, kept fighters (untested by eye)
 The mapper asks before a build over 400 MB in memory (BIG_BUILD_MB). Settings "Keep fighters loaded between fights" (on, last 3).
+
+## Attack effects, counter wind-up, spacing, maps submenu (untested by eye)
+Mapper attack panel "Effects": action, frames, the attack frame it appears on, place, size, speed, opacity, times, behind, follow; several per
+attack (attack_fx.gd; rebuild). Counters show the move's wind-up in the last 0.08-0.22 s before the note. The player can no longer end up
+level with or past the enemy. Fight menu: songs, with their maps listed under them.

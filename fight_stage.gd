@@ -211,6 +211,10 @@ class Backdrop extends Node2D:
 
 # ---- the main entry point ---------------------------------------------------------------------
 
+const AttackFx = preload("res://attack_fx.gd")
+var attack_fx = null
+
+
 func show_time(t):
 	if enemy == null:
 		return
@@ -231,6 +235,11 @@ func show_time(t):
 	if e_key == FightKit.idle_key(t, cfg):                     # nothing else is showing: stance / walk / run
 		e_key = _neutral_key(pack, t, false, e_key)
 	enemy.texture = e_tex.get(e_key)
+	if attack_fx == null:
+		attack_fx = AttackFx.new(world)
+	if st.i >= 0 and st.i < entries.size() and e_key == st.frame:
+		attack_fx.trigger("enemy", entries[st.i].get("mv", {}), st.frame, st.i, enemy, pack, "left", t)
+	attack_fx.update(t)
 	var knock = rx.get("knock", 0.0)
 	enemy_stand = enemy_home + Vector2(-off.enemy, -off.lift)
 	player_stand = player_home + Vector2(off.player, 0)

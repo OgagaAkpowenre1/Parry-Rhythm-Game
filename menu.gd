@@ -9,11 +9,13 @@ extends Control
 
 export var battle_scene = "res://Battle.tscn"
 
-var songs = []
+var groups = []              # [{"title", "maps": [...]}]: one row per song
+var songs = []               # the chosen song's maps
 var enemies = []
 var players = []
 
 onready var song_list = $Centre/Box/Cols/SongCol/Songs
+onready var map_list = $Centre/Box/Cols/SongCol/Maps
 onready var enemy_list = $Centre/Box/Cols/EnemyCol/Enemies
 onready var player_list = $Centre/Box/Cols/YouCol/Players
 onready var enemy_pic = $Centre/Box/Cols/EnemyCol/Pic
@@ -51,21 +53,51 @@ func _ready():
 	song_list.grab_focus()
 
 
-# one row per chart ("osu" is the chart's path, .osu or .json; "" = the song has none yet)
+# one row per song; its maps (difficulties and your own charts) are listed below it. "osu" is the chart's path, "" = none yet
 func _fill_songs():
-	songs = []
-	song_list.clear()
+	groups = []
+	var by_title = {}
 	for s in SongLibrary.all_songs():
+		var maps = []
 		for c in s["charts"]:
 			if c["finished"] or show_drafts:
-				songs.append({"osu": c["path"], "label": "%s  [%s, %s]" % [s["title"], c["name"], SongLibrary.chart_tag(c)]})
+				maps.append({"osu": c["path"], "title": s["title"], "label": "%s  (%s)" % [c["name"], SongLibrary.chart_tag(c)]})
 		if s["charts"].empty() and show_drafts:
-			songs.append({"osu": "", "label": s["title"] + "  (no chart yet)"})
-	for i in range(songs.size()):
-		song_list.add_item(songs[i]["label"])
-		if songs[i]["osu"] == "":
-			song_list.set_item_custom_fg_color(i, Color(0.5, 0.5, 0.5))
-	_restore(song_list, songs, "osu", "song")
+			maps.append({"osu": "", "title": s["title"], "label": "(no chart yet)"})
+		if maps.empty():
+			continue
+		if not by_title.has(s["title"]):          # the same song imported into several folders is one row
+			by_title[s["title"]] = groups.size()
+			groups.append({"title": s["title"], "maps": []})
+		groups[by_title[s["title"]]]["maps"] += maps
+	song_list.clear()
+	var saved = GameSettings.get_pick("song", "")
+	var chosen = 0
+	for i in range(groups.size()):
+		var g = groups[i]
+		song_list.add_item(g["title"] if g["maps"].size() == 1 else "%s   (%d maps)" % [g["title"], g["maps"].size()])
+		for m in g["maps"]:
+			if m["osu"] == saved:
+				chosen = i
+	if not groups.empty():
+		song_list.select(chosen)
+	_fill_maps()
+
+
+func _fill_maps():
+	var sel = song_list.get_selected_items()
+	songs = [] if sel.empty() else groups[sel[0]]["maps"]
+	map_list.clear()
+	for m in songs:
+		map_list.add_item(m["label"])
+		if m["osu"] == "":
+			map_list.set_item_custom_fg_color(map_list.get_item_count() - 1, Color(0.5, 0.5, 0.5))
+	_restore(map_list, songs, "osu", "song")
+
+
+func _on_song(_i):
+	_fill_maps()
+	_refresh()
 
 
 func _on_drafts(on):
@@ -122,10 +154,10 @@ func _on_activated(_i):
 
 
 func _refresh():
-	var s = _selected(song_list, songs)
+	var s = _selected(map_list, songs)
 	var e = _selected(enemy_list, enemies)
 	var p = _selected(player_list, players)
-	song_info.text = "" if s == null else "%s\n\n%s" % [s["label"], s["osu"]]
+	song_info.text = "" if s == null else "%s\n%s\n\n%s" % [s["title"], s["label"], s["osu"]]
 	enemy_pic.texture = null if e == null else SongLibrary.thumbnail(e["thumb"])
 	player_pic.texture = null if p == null else SongLibrary.thumbnail(p["thumb"])
 	var missing = []
@@ -163,7 +195,7 @@ static func best_text(song, enemy, player):
 
 
 func _start():
-	var s = _selected(song_list, songs)
+	var s = _selected(map_list, songs)
 	var e = _selected(enemy_list, enemies)
 	var p = _selected(player_list, players)
 	if s == null or s["osu"] == "" or e == null or p == null:

@@ -1524,6 +1524,8 @@ static func build(src, m, out_dir, measure = null):
 	# attack moves
 	var moves = {}
 	var move_order = {"up": [], "down": [], "side": []}      # per direction, the default first
+	var fx_anims = {}           # attack effects: their pictures bake on their own canvases, like projectiles
+	var fx_files = {}
 	for e in m["attacks"]:
 		var a = src.action(e["action"])
 		var parts = attack_parts(src, a, e)
@@ -1531,11 +1533,13 @@ static func build(src, m, out_dir, measure = null):
 		var sp = speed_of(m, e["action"])
 		var mv = {"dir": str(e["dir"]), "startup": [], "anticipation": int(e["anticipation"]),
 				"contact": [], "recovery": []}
+		var numbers = {}          # frame id -> action frame number (effects fire by it)
 		for phase in ["startup", "contact", "recovery"]:
 			var n = 0
 			for i in parts[phase]:
 				var fid = "%s_%s%02d" % [mid, phase.left(1), n]
 				frames[fid] = _spec(specs, a.frames[i])
+				numbers[fid] = i
 				mv[phase].append({"f": fid, "d": src.frame_seconds(a.frames[i], hold) / sp})
 				n += 1
 		# how far the blow reaches (px from the axis, forward, in game px): the front of the furthest attack box of its strike frames
@@ -1555,6 +1559,7 @@ static func build(src, m, out_dir, measure = null):
 			for i in range(lo, hi + 1):
 				var hid = "%s_h%02d" % [mid, i - lo]
 				frames[hid] = _spec(specs, a.frames[i])
+				numbers[hid] = i
 				looped.append({"f": hid, "d": src.frame_seconds(a.frames[i], hold) / sp})
 			mv["channel"] = looped
 		mv["ghost"] = mv["contact"][0]["f"]
@@ -1582,6 +1587,40 @@ static func build(src, m, out_dir, measure = null):
 					mv["air"][k] = int(e["air"][k])
 			if e["air"].get("descend", false):
 				mv["air"]["descend"] = true
+		var effects = []
+		for k in range(e.get("effects", []).size()):
+			var ef = e["effects"][k]
+			var ea = src.action(ef["action"])
+			if ea == null or ea.frames.empty():
+				return {"ok": false, "problems": ["effect %d of attack %s: action %s was not found" % [k + 1, mid, str(ef["action"])]]}
+			var lo = int(clamp(int(ef.get("from", 0)), 0, ea.frames.size() - 1))
+			var to = int(ef.get("to", -1))
+			var hi = ea.frames.size() - 1 if to < 0 else int(clamp(to, lo, ea.frames.size() - 1))
+			var especs = {}
+			var keys = []
+			for i in range(lo, hi + 1):
+				keys.append(_spec(especs, ea.frames[i]))
+			var egeo = _geometry(src, especs)
+			var baked = _bake(src, especs, egeo, scale, out_dir, "effects", "%s_%d_" % [mid, k], str(m.get("filter", "auto")), measure)
+			if not baked["ok"]:
+				return baked
+			var list = []
+			for i in range(keys.size()):
+				var id = "fx_%s_%d_%d" % [mid, k, i]
+				fx_files[id] = baked["files"][keys[i]]
+				list.append({"f": id, "d": src.frame_seconds(ea.frames[lo + i], hold)})
+			var anim = "fx_%s_%d" % [mid, k]
+			fx_anims[anim] = {"frames": list, "loop": true}
+			effects.append({"anim": anim, "at": int(ef.get("at", 0)),
+					"x": _scaled(ef.get("x", 0), scale), "y": _scaled(ef.get("y", 0), scale),
+					"size": float(ef.get("size", 1.0)), "speed": float(ef.get("speed", 1.0)), "opacity": float(ef.get("opacity", 1.0)),
+					"loops": int(ef.get("loops", 1)), "behind": bool(ef.get("behind", false)), "follow": bool(ef.get("follow", false)),
+					"anchor": [_scaled(egeo["ox"], scale), _scaled(egeo["oy"], scale)],
+					"canvas": [_canvas_px(egeo["cw"], scale), _canvas_px(egeo["ch"], scale)]})
+		if not effects.empty():
+			mv["effects"] = effects
+			mv["frame_no"] = numbers
+			mv["loop_from"] = int(e.get("channel_from", 0)) if str(e.get("channel", "")) == "range" else (parts["contact"][0] if not parts["contact"].empty() else 0)
 		moves[mid] = mv
 		move_order[str(e["dir"])].append(mid)
 
@@ -1680,6 +1719,10 @@ static func build(src, m, out_dir, measure = null):
 		return {"ok": true, "problems": []}
 	for fid in pj["frames"]:
 		frame_files[fid] = pj["frames"][fid]
+	for fid in fx_files:
+		frame_files[fid] = fx_files[fid]
+	for id in fx_anims:
+		anims[id] = fx_anims[id]
 	# the older one-style-per-character setting: ranged only when every attack is
 	var all_ranged = not m["attacks"].empty()
 	for e in m["attacks"]:

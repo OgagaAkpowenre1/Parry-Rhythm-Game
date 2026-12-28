@@ -81,6 +81,12 @@ var pose_label
 var stagger_box
 var end_opt
 var chan_opt
+var fx_list
+var fx_spins = {}
+var fx_behind
+var fx_follow
+var fx_place
+var _fx_loading = false
 var chan_row
 var chan_from
 var chan_to
@@ -427,6 +433,7 @@ func _build_ui():
 	leap_view.visible = false
 	atk_box.add_child(leap_view)
 	_fold(atk_box, leap_start, atk_box.get_child_count(), "Leap (jump) settings")
+	_build_effect_controls()
 	atk_box.add_child(_label("While a HOLD note lasts, the attack's strike frames:", true))
 	chan_opt = OptionButton.new()
 	chan_opt.add_item("Hold the last strike frame")
@@ -1034,6 +1041,7 @@ func _current_role():
 
 # fills the range, contact, projectile and ranged-attack controls from the mapping
 func _load_extras():
+	_fx_refresh()
 	if cur_action == null:
 		return
 	_setting = true
@@ -1412,6 +1420,13 @@ func _on_ranged_changed(_v):
 func _on_preview_input(ev):
 	if not (ev is InputEventMouseButton) or not ev.pressed or ev.button_index != BUTTON_LEFT:
 		return
+	if cur_action != null and role_opt.selected == 1 and fx_place != null and fx_place.pressed and fx_place.is_visible_in_tree():
+		var feet = Vector2(preview.rect_size.x * 0.5, preview.rect_size.y * 0.8)
+		var spot = ((ev.position - feet) / preview.zoom).round()
+		fx_spins["x"].value = spot.x
+		fx_spins["y"].value = spot.y
+		overlay.update()
+		return
 	if cur_action == null or role_opt.selected != 1 or atk_style_opt.selected != 1:
 		return
 	var origin = Vector2(preview.rect_size.x * 0.5, preview.rect_size.y * 0.8)   # where Preview draws the feet
@@ -1420,6 +1435,20 @@ func _on_preview_input(ev):
 
 
 func _draw_overlay():
+	if cur_action != null and role_opt.selected == 1 and fx_list != null and fx_list.is_visible_in_tree():
+		var feet = Vector2(preview.rect_size.x * 0.5, preview.rect_size.y * 0.8)
+		var spots = [[Vector2(fx_spins["x"].value, fx_spins["y"].value), int(fx_spins["at"].value), Color(1.0, 0.8, 0.2)]]
+		var entry = _fx_entry()
+		if entry != null:
+			for ef in entry.get("effects", []):
+				spots.append([Vector2(float(ef["x"]), float(ef["y"])), int(ef["at"]), Color(1.0, 0.45, 0.8)])
+		for item in spots:
+			var at_px = feet + item[0] * preview.zoom
+			var c = item[2]
+			c.a = 1.0 if int(scrub.value) >= item[1] else 0.35
+			overlay.draw_arc(at_px, 9.0, 0.0, TAU, 20, c, 2.0, true)
+			overlay.draw_line(at_px - Vector2(5, 0), at_px + Vector2(5, 0), c, 2)
+			overlay.draw_line(at_px - Vector2(0, 5), at_px + Vector2(0, 5), c, 2)
 	if pending_muzzle == null or cur_action == null or role_opt.selected != 1 or atk_style_opt.selected != 1:
 		return
 	var origin = Vector2(preview.rect_size.x * 0.5, preview.rect_size.y * 0.8)
@@ -2172,6 +2201,135 @@ func _on_strike_changed(_v = null):
 	if n == 0:
 		parts_label.text += " It hits on its first frame, so there is no wind-up to read (the anticipation frame can only be 0)."
 	_show_frame(int(scrub.value))
+
+
+# ---- attack effects: pictures that appear on a frame of the attack ----------------------------------------
+const FX_FIELDS = [["action", "Effect action number", 0, 999999, 1, 0], ["from", "From frame", 0, 999, 1, 0], ["to", "To frame (-1 = last)", -1, 999, 1, -1],
+		["at", "Appears on attack frame", 0, 999, 1, 0], ["x", "Forward (px from the feet)", -2000, 2000, 1, 40], ["y", "Down (negative = up)", -2000, 2000, 1, -60],
+		["size", "Size", 0.05, 10, 0.05, 1], ["speed", "Speed", 0.05, 10, 0.05, 1], ["opacity", "Opacity", 0, 1, 0.05, 1], ["loops", "Times it plays", 1, 50, 1, 1]]
+
+
+func _build_effect_controls():
+	var start = atk_box.get_child_count()
+	atk_box.add_child(_label("Assign the attack first. Add as many as you like: each has its own frame and place.", true))
+	fx_list = ItemList.new()
+	fx_list.rect_min_size = Vector2(0, 90)
+	fx_list.connect("item_selected", self, "_on_fx_select")
+	atk_box.add_child(fx_list)
+	var grid = GridContainer.new()
+	grid.columns = 2
+	atk_box.add_child(grid)
+	for f in FX_FIELDS:
+		var l = Label.new()
+		l.text = f[1]
+		grid.add_child(l)
+		var sp = SpinBox.new()
+		sp.min_value = f[2]
+		sp.max_value = f[3]
+		sp.step = f[4]
+		sp.value = f[5]
+		grid.add_child(sp)
+		fx_spins[f[0]] = sp
+	fx_behind = CheckBox.new()
+	fx_behind.text = "Draw behind the fighters"
+	atk_box.add_child(fx_behind)
+	fx_follow = CheckBox.new()
+	fx_follow.text = "Moves with the fighter"
+	atk_box.add_child(fx_follow)
+	atk_box.add_child(_button("Appears on the frame now on screen", "_on_fx_frame"))
+	fx_place = CheckBox.new()
+	fx_place.text = "Click the preview to place it"
+	atk_box.add_child(fx_place)
+	var row = HBoxContainer.new()
+	atk_box.add_child(row)
+	row.add_child(_button("Add", "_on_fx_add"))
+	row.add_child(_button("Change selected", "_on_fx_change"))
+	row.add_child(_button("Delete selected", "_on_fx_delete"))
+	_fold(atk_box, start, atk_box.get_child_count(), "Effects (sparks, blasts)")
+
+
+func _fx_entry():
+	return Builder.attack_entry(mapping, cur_id) if cur_action != null else null
+
+
+func _fx_refresh(select = -1):
+	if fx_list == null:
+		return
+	fx_list.clear()
+	var e = _fx_entry()
+	if e == null:
+		return
+	for ef in e.get("effects", []):
+		fx_list.add_item("action %s on frame %d at (%d, %d)" % [str(ef["action"]), int(ef["at"]), int(ef["x"]), int(ef["y"])])
+	if select >= 0 and select < fx_list.get_item_count():
+		fx_list.select(select)
+	overlay.update()
+
+
+func _fx_read():
+	var ef = {}
+	for k in fx_spins:
+		ef[k] = fx_spins[k].value if k in ["size", "speed", "opacity"] else int(fx_spins[k].value)
+	ef["action"] = str(int(fx_spins["action"].value))
+	ef["behind"] = fx_behind.pressed
+	ef["follow"] = fx_follow.pressed
+	return ef
+
+
+func _fx_selected():
+	var sel = fx_list.get_selected_items()
+	return sel[0] if sel.size() > 0 else -1
+
+
+# adds (i < 0) or replaces effect i of the attack on screen
+func _fx_store(i):
+	var e = _fx_entry()
+	if e == null:
+		_status("Assign this action as an attack first, then add effects to it.", false)
+		return
+	var ef = _fx_read()
+	if src == null or src.action(ef["action"]) == null:
+		_status("There is no action %s to use as the effect." % ef["action"], false)
+		return
+	if not e.has("effects"):
+		e["effects"] = []
+	if i < 0:
+		e["effects"].append(ef)
+		i = e["effects"].size() - 1
+	else:
+		e["effects"][i] = ef
+	_changed()
+	_fx_refresh(i)
+	_status("Effect saved. Build (or preview the fight) to see it move.")
+
+
+func _on_fx_add():
+	_fx_store(-1)
+
+
+func _on_fx_change():
+	if _fx_selected() >= 0:
+		_fx_store(_fx_selected())
+
+
+func _on_fx_delete():
+	var e = _fx_entry()
+	if e != null and _fx_selected() >= 0:
+		e["effects"].remove(_fx_selected())
+		_changed()
+		_fx_refresh()
+
+
+func _on_fx_select(i):
+	var ef = _fx_entry()["effects"][i]
+	for k in fx_spins:
+		fx_spins[k].value = float(ef.get(k, fx_spins[k].value))
+	fx_behind.pressed = ef.get("behind", false)
+	fx_follow.pressed = ef.get("follow", false)
+
+
+func _on_fx_frame():
+	fx_spins["at"].value = int(scrub.value)
 
 
 func _on_chan(i):

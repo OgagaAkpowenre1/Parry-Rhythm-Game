@@ -420,6 +420,11 @@ func update_enemy(t, delta):
 		host.player.position.x = clamp(host.player.position.x - apart, lo, hi)
 		host.enemy.position = host.enemy_stand + Vector2(host.knock, 0) + shake
 	_update_engage(t, delta)
+	_keep_apart()
+	if phase != "idle" and st.i >= 0 and host.enemy.texture == host.e_tex.get(st.frame):
+		_effects().trigger("enemy", host.attacks[st.i].get("mv", {}), st.frame, st.i, host.enemy, host.enemy_pack, "left", t)
+	if fx != null:
+		fx.update(t)
 	track_gaits(t, delta)
 	host.player.self_modulate = _flash("player", t)
 	host.enemy.self_modulate = _flash("enemy", t)
@@ -490,9 +495,69 @@ const CHAIN_STEP = 0.45       # of the enemy's height, per hit
 const CHAIN_MAX = 4
 # ---- your counters CONNECT ------------------------------------------------------------------------------
 # While you counter, you stand where the attack you are about to play (its attack box) just reaches the enemy's body.
+const AttackFx = preload("res://attack_fx.gd")
+var fx = null
+
+
+func _effects():
+	if fx == null:
+		fx = AttackFx.new(host.enemy.get_parent())
+	return fx
+
+
+# ---- a counter's wind-up: the next move is known, so it is drawn back just before its note ----------------
+const WINDUP_MIN = 0.08
+const WINDUP_MAX = 0.22
+
+
+# the frame to show, or "": the last moments before a note you are countering
+func _counter_windup(t):
+	if host.broken or host.ended or host.holding != null or not host.judge.in_counter(host.input_i) or host.input_i >= host.attacks.size():
+		return ""
+	var note = host.attacks[host.input_i]
+	var left = note.t - t
+	if left > WINDUP_MAX or left < -0.03:
+		return ""
+	if player_pose.begins_with("atk:") and max(t - player_start, 0.0) * attack_speed < attack_contact:
+		return ""                                  # the last blow is still landing
+	var id = host.player_pack.counter_move(note.dir, note, counter_n)
+	if id == "":
+		return ""
+	var frames = host.player_pack.moves[id].get("startup", [])
+	var total = 0.0
+	for s in frames:
+		total += float(s["d"])
+	var lead = clamp(total, WINDUP_MIN, WINDUP_MAX)
+	if frames.empty() or left > lead:
+		return ""
+	var x = clamp(1.0 - left / lead, 0.0, 0.999) * total
+	var acc = 0.0
+	for s in frames:
+		acc += float(s["d"])
+		if x < acc:
+			return str(s["f"])
+	return str(frames.back()["f"])
+
+
 var engage = 0.0              # px you have stepped in (or back) for it
 var attack_id = ""            # the counter move now playing
 const ENGAGE_OVERLAP = 8.0
+
+
+# you never end up level with the enemy or behind it
+func _keep_apart():
+	var h = host.player_pack.height if host.player_pack.height > 0.0 else 160.0
+	var pf = float(host.cfg.get("p_front", -1.0))
+	var ef = float(host.cfg.get("e_front", -1.0))
+	var least = max(pf + ef - ENGAGE_OVERLAP, h * 0.2) if pf >= 0.0 and ef >= 0.0 else h * 0.3
+	if host.enemy_stand.x - host.player.position.x >= least:
+		return
+	var wall = host.arena.position.x + host.get_viewport_rect().size.x * 0.05
+	host.player.position.x = max(host.enemy_stand.x - least, wall)
+	var short = least - (host.enemy_stand.x - host.player.position.x)
+	if short > 0.0:                                   # your back is to the wall: the enemy gives way instead
+		host.enemy_stand.x += short
+		host.enemy.position.x += short
 
 
 func _update_engage(t, delta):
@@ -936,8 +1001,17 @@ func _update_player(t):
 
 func _player_texture(t):
 	var e = t - player_start
+	var wind = _counter_windup(t)
+	if wind != "" and host.p_tex.has(wind):
+		host.player.texture = host.p_tex[wind]
+		var next = host.attacks[host.input_i]
+		var wid = host.player_pack.counter_move(next.dir, next, counter_n)
+		_effects().trigger("player", host.player_pack.moves[wid], wind, host.input_i, host.player, host.player_pack, "right", t)
+		return
 	if player_pose.begins_with("atk:"):
 		var fid = _attack_frame(t)
+		if e >= 0.0 and e < _pose_total() and host.player_pack.moves.has(attack_id):
+			_effects().trigger("player", host.player_pack.moves[attack_id], fid, attack_idx, host.player, host.player_pack, "right", t)
 		if e >= 0.0 and e < _pose_total() and host.p_tex.has(fid):
 			host.player.texture = host.p_tex[fid]
 		else:
