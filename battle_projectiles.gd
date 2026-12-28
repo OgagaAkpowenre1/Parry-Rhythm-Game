@@ -30,6 +30,12 @@ const View = preload("res://shot_view.gd")
 
 var view = null
 var outcomes = {}                 # attack index -> [outcome, song time]
+var frozen = {}                   # attack index -> where the player stood when the shot was answered: it no longer follows
+
+
+# where the player's feet are for a shot's purposes (without knockback or idle movement)
+func _player_home():
+	return host.player.position + Vector2(host.actors.push_at("player", host.song_time()), 0) - host.actors.move.get("player", Vector2())
 
 
 func _init(h):
@@ -59,7 +65,7 @@ func fire_due(t):
 	# a mixed ranged / melee fighter can have a later attack fire before an earlier one, so look a little
 	# ahead and remember which have fired
 	var j = host.next_fire
-	while j < host.attacks.size() and host.attacks[j].t - host.cfg.travel <= t:
+	while j < host.attacks.size() and host.attacks[j].t - 2.0 <= t:
 		var shot = host.attacks[j]
 		if not _fired.has(j) and t >= host.fire_time(shot):
 			_fired[j] = true
@@ -87,12 +93,14 @@ func _has_art(proj):
 # what shot_pieces.gd needs to know about attack i now
 func shot_context(i):
 	var a = host.attacks[i]
-	var home = host.player.position + Vector2(host.actors.push_at("player", host.song_time()), 0) - host.actors.move.get("player", Vector2())
+	var home = frozen.get(i, _player_home())
 	var o = outcomes.get(i, ["", 0.0])
 	if FightKit.hold_len(a) > 0.0:
 		o = [("dodge" if host.hold_outcome.get(i, "") == "dodge" else ""), 0.0]
+		if o[0] == "dodge" and not frozen.has(i):
+			frozen[i] = home
 	return {"pack": host.enemy_pack, "from": host.enemy_stand + host.muzzle_of(a), "feet": host.enemy_stand,
-		"target": home + host.aim[a.dir], "target_feet": home, "travel": host.cfg.travel, "t_hit": a.t,
+		"target": home + host.aim[a.dir], "target_feet": home, "travel": FightKit.travel_of(a, host.cfg), "t_hit": a.t,
 		"hold": FightKit.hold_len(a), "outcome": o[0], "outcome_t": o[1]}
 
 
@@ -115,6 +123,7 @@ func draw_art(t):
 # a bullet the player dodged flies on past instead of stopping at the player
 func mark_dodged(idx):
 	outcomes[idx] = ["dodge", host.song_time()]
+	frozen[idx] = _player_home()          # it flies on past where you WERE
 	for b in bullets:
 		if b.idx == idx:
 			b.dodged = true
@@ -126,32 +135,8 @@ func clear_bullets():
 
 
 
-func spawn_bullet(i):
-	var a = host.attacks[i]
-	if _has_art(_proj_of(a)) or host.judge.in_counter(i):
-		return                              # drawn by draw_art
-	var from = host.enemy_stand + host.muzzle_of(a)
-	var to = host.player.position + host.aim[a.dir] + Vector2(host.actors.push_at("player", host.song_time()), 0) - host.actors.move.get("player", Vector2())
-	var node = Node2D.new()          # moves; never rotates, so the marker stays upright
-	node.z_index = 1
-	var body = Node2D.new()          # rotated toward the player
-	body.rotation = (to - from).angle()
-	node.add_child(body)
-	var trail = Polygon2D.new()
-	trail.polygon = PoolVector2Array([Vector2(-70, 0), Vector2(-6, -5), Vector2(4, 0), Vector2(-6, 5)])
-	trail.color = host.attack_color(a)
-	body.add_child(trail)
-	var head = Polygon2D.new()
-	head.polygon = _circle(6.0)
-	head.color = Color(1, 1, 1)
-	body.add_child(head)
-	var mk = host.make_marker(a)
-	if mk:
-		mk.position = Vector2(0, -26)
-		node.add_child(mk)
-	node.position = from
-	host.add_child(node)
-	bullets.append({"node": node, "from": from, "to": to, "t0": host.fire_time(a), "t1": a.t, "idx": i, "dodged": false})
+func spawn_bullet(_i):
+	pass                                # every shot is drawn from its art (draw_art); there are no placeholder shapes
 
 
 func _update_bullets(t):
@@ -172,6 +157,7 @@ func _remove_bullet(b):
 
 func _remove_bullet_for(idx):
 	outcomes[idx] = ["hit", host.song_time()]          # parried or landed: a shot stops here
+	frozen[idx] = _player_home()
 	for b in bullets:
 		if b.idx == idx:
 			_remove_bullet(b)
@@ -193,38 +179,8 @@ func _circle(radius, steps = 12):
 # The beam: a bar between two points on the muzzle -> player line. Its head reaches you at the
 # note's time and its tail at the note's time + hold, so the beam running out IS the cue to let
 # go. A blocked beam stops at you and sparks; a dodged one flies on past.
-func _update_beams(t):
-	var used = 0
-	if true:                                    # (beam_range says per attack whether it is ranged)
-		for i in range(host.attacks.size()):
-			var a = host.attacks[i]
-			if a.t - host.cfg.travel > t:
-				break                           # sorted by time: nothing later has been fired yet
-			if FightKit.hold_len(a) <= 0.0:
-				continue
-			var flies = (host.hold_outcome.get(i, "") == "dodge")
-			var r = FightKit.beam_range(a, t, host.cfg, flies)
-			if r.empty():
-				continue
-			var from = host.enemy_stand + host.muzzle_of(a)
-			var to = host.player.position + host.aim[a.dir]
-			if _has_art(_proj_of(a)):
-				continue                            # drawn by draw_art
-			while beam_pool.size() <= used:
-				beam_pool.append(_make_beam())
-			var slot = beam_pool[used]
-			var p0 = from.linear_interpolate(to, r[0])
-			var p1 = from.linear_interpolate(to, r[1])
-			var nrm = (to - from).normalized().tangent()
-			var col = host.attack_color(a)
-			col.a = 0.75
-			slot.outer.color = col
-			slot.outer.polygon = PoolVector2Array([p0 + nrm * 9.0, p1 + nrm * 9.0, p1 - nrm * 9.0, p0 - nrm * 9.0])
-			slot.core.polygon = PoolVector2Array([p0 + nrm * 3.0, p1 + nrm * 3.0, p1 - nrm * 3.0, p0 - nrm * 3.0])
-			slot.node.visible = true
-			used += 1
-	for k in range(used, beam_pool.size()):
-		beam_pool[k].node.visible = false
+func _update_beams(_t):
+	pass                                # beams are art too (draw_art)
 
 
 func _make_beam():

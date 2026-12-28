@@ -145,7 +145,9 @@ func _refresh():
 
 static func best_text(song, enemy, player):
 	var book = BattleScore.load_book()
-	var entry = book.get(BattleScore.book_key(song, enemy, player), null)
+	var full = not GameSettings.get_drain()
+	var custom = GameSettings.get_custom_bonus() > 0.0
+	var entry = book.get(BattleScore.book_key(song, enemy, player, full, custom), null)
 	var text = "Not played yet with these two"
 	if entry != null and entry.get("best", null) != null:
 		var b = entry["best"]
@@ -153,7 +155,7 @@ static func best_text(song, enemy, player):
 				int(b.max_combo), int(entry.get("plays", 1))]
 	var top = 0
 	for key in book:
-		if key.begins_with(song + "|") and book[key].get("best", null) != null:
+		if key.begins_with(song + "|") and (key.find("|full") >= 0) == full and (key.find("|custom") >= 0) == custom and book[key].get("best", null) != null:
 			top = int(max(top, int(book[key].best.points)))
 	if top > 0:
 		text += "\nHighest on this song with any fighters: %d" % top

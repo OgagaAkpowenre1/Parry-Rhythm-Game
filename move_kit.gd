@@ -156,6 +156,12 @@ static func prepare(chart, pack, cfg):
 		var mv0 = pack.moves[move_for(a0, i, pack)]
 		if mv0.has("style"):
 			a0["ranged"] = FightKit.move_is_ranged(mv0, cfg.ranged)
+		if cfg.has("drawable") and FightKit.is_ranged(a0, cfg):
+			var pid = str(mv0.get("projectile", ""))
+			if not cfg.drawable.has(pid):
+				a0["ranged"] = false             # no projectile art: it strikes up close rather than shoot a placeholder
+			else:
+				a0["travel"] = cfg.travels.get(pid, cfg.travel)
 		if FightKit.is_ranged(a0, cfg):
 			a0["fire_lead"] = fire_lead(mv0)
 		source.append(a0)
@@ -183,7 +189,7 @@ static func prepare(chart, pack, cfg):
 			tele = clamp(_total(mv.startup), lo, max(float(cfg.get("instant_max", 0.45)), lo))
 			delay = 0.0
 			if avail < tele:
-				tele = max(avail, lo)
+				tele = max(avail, float(cfg.get("instant_floor", lo)))
 		elif avail >= cfg.telegraph + delay:
 			pass
 		elif avail >= cfg.telegraph:

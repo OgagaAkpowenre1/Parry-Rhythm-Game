@@ -28,33 +28,36 @@ margin_right = 1264.0
 margin_bottom = 20.0
 
 [node name="BackButton" type="Button" parent="Margin/Main/TopBar"]
+margin_right = 52.0
+margin_bottom = 20.0
 text = "< Title"
 
 [node name="FileMenu" type="MenuButton" parent="Margin/Main/TopBar"]
-margin_right = 35.0
+margin_left = 56.0
+margin_right = 91.0
 margin_bottom = 20.0
 text = "File"
 
 [node name="SuggestMenu" type="MenuButton" parent="Margin/Main/TopBar"]
-margin_left = 39.0
-margin_right = 99.0
+margin_left = 95.0
+margin_right = 156.0
 margin_bottom = 20.0
 text = "Suggest"
 
 [node name="ToolsMenu" type="MenuButton" parent="Margin/Main/TopBar"]
-margin_left = 103.0
-margin_right = 150.0
+margin_left = 160.0
+margin_right = 206.0
 margin_bottom = 20.0
 text = "Tools"
 
 [node name="SequencesButton" type="Button" parent="Margin/Main/TopBar"]
-margin_left = 154.0
-margin_right = 250.0
+margin_left = 210.0
+margin_right = 303.0
 margin_bottom = 20.0
 text = "Sequences..."
 
 [node name="TitleLabel" type="Label" parent="Margin/Main/TopBar"]
-margin_left = 254.0
+margin_left = 307.0
 margin_top = 3.0
 margin_right = 1264.0
 margin_bottom = 17.0
@@ -66,14 +69,14 @@ clip_text = true
 [node name="Body" type="HSplitContainer" parent="Margin/Main"]
 margin_top = 24.0
 margin_right = 1264.0
-margin_bottom = 680.0
+margin_bottom = 686.0
 size_flags_horizontal = 3
 size_flags_vertical = 3
 split_offset = 60
 
 [node name="LeftPane" type="VBoxContainer" parent="Margin/Main/Body"]
 margin_right = 260.0
-margin_bottom = 656.0
+margin_bottom = 662.0
 rect_min_size = Vector2( 200, 0 )
 rect_clip_content = true
 
@@ -85,27 +88,27 @@ clip_text = true
 [node name="ActionList" type="ItemList" parent="Margin/Main/Body/LeftPane"]
 margin_top = 24.0
 margin_right = 260.0
-margin_bottom = 656.0
+margin_bottom = 662.0
 size_flags_vertical = 3
 
 [node name="RightSplit" type="HSplitContainer" parent="Margin/Main/Body"]
 margin_left = 272.0
 margin_right = 1264.0
-margin_bottom = 656.0
+margin_bottom = 662.0
 size_flags_horizontal = 3
 size_flags_vertical = 3
 split_offset = -80
 
 [node name="CentrePane" type="VBoxContainer" parent="Margin/Main/Body/RightSplit"]
-margin_right = 560.0
-margin_bottom = 656.0
+margin_right = 580.0
+margin_bottom = 662.0
 rect_min_size = Vector2( 260, 0 )
 rect_clip_content = true
 size_flags_horizontal = 3
 
 [node name="Preview" type="Control" parent="Margin/Main/Body/RightSplit/CentrePane"]
-margin_right = 560.0
-margin_bottom = 604.0
+margin_right = 580.0
+margin_bottom = 610.0
 rect_min_size = Vector2( 240, 200 )
 rect_clip_content = true
 size_flags_horizontal = 3
@@ -118,44 +121,43 @@ anchor_bottom = 1.0
 mouse_filter = 2
 
 [node name="PlayRow" type="HBoxContainer" parent="Margin/Main/Body/RightSplit/CentrePane"]
-margin_top = 608.0
-margin_right = 560.0
-margin_bottom = 632.0
+margin_top = 614.0
+margin_right = 580.0
+margin_bottom = 634.0
 
 [node name="PlayButton" type="Button" parent="Margin/Main/Body/RightSplit/CentrePane/PlayRow"]
-margin_right = 52.0
-margin_bottom = 24.0
+margin_right = 50.0
+margin_bottom = 20.0
 text = "Pause"
 
 [node name="ScrubSlider" type="HSlider" parent="Margin/Main/Body/RightSplit/CentrePane/PlayRow"]
-margin_left = 56.0
-margin_right = 420.0
+margin_left = 54.0
+margin_right = 456.0
 margin_bottom = 16.0
 size_flags_horizontal = 3
-step = 1.0
 
 [node name="FrameLabel" type="Label" parent="Margin/Main/Body/RightSplit/CentrePane/PlayRow"]
-margin_left = 424.0
-margin_top = 5.0
-margin_right = 560.0
-margin_bottom = 19.0
+margin_left = 460.0
+margin_top = 3.0
+margin_right = 580.0
+margin_bottom = 17.0
 rect_min_size = Vector2( 120, 0 )
 clip_text = true
 
 [node name="ZoomRow" type="HBoxContainer" parent="Margin/Main/Body/RightSplit/CentrePane"]
-margin_top = 636.0
-margin_right = 560.0
-margin_bottom = 656.0
+margin_top = 638.0
+margin_right = 580.0
+margin_bottom = 662.0
 
 [node name="ZoomLabel" type="Label" parent="Margin/Main/Body/RightSplit/CentrePane/ZoomRow"]
-margin_top = 3.0
+margin_top = 5.0
 margin_right = 37.0
-margin_bottom = 17.0
+margin_bottom = 19.0
 text = "Zoom"
 
 [node name="ZoomSlider" type="HSlider" parent="Margin/Main/Body/RightSplit/CentrePane/ZoomRow"]
 margin_left = 41.0
-margin_right = 400.0
+margin_right = 456.0
 margin_bottom = 16.0
 rect_min_size = Vector2( 80, 0 )
 size_flags_horizontal = 3
@@ -165,71 +167,70 @@ step = 0.05
 value = 3.0
 
 [node name="BoxesCheck" type="CheckBox" parent="Margin/Main/Body/RightSplit/CentrePane/ZoomRow"]
-margin_left = 404.0
-margin_right = 560.0
+margin_left = 460.0
+margin_right = 580.0
 margin_bottom = 24.0
 pressed = true
 text = "Show hitboxes"
 
 [node name="RightPane" type="ScrollContainer" parent="Margin/Main/Body/RightSplit"]
-margin_left = 572.0
+margin_left = 592.0
 margin_right = 992.0
-margin_bottom = 656.0
+margin_bottom = 662.0
 rect_min_size = Vector2( 320, 0 )
-rect_clip_content = true
 
 [node name="RightPanel" type="VBoxContainer" parent="Margin/Main/Body/RightSplit/RightPane"]
-margin_right = 420.0
-margin_bottom = 656.0
+margin_right = 400.0
+margin_bottom = 62.0
 size_flags_horizontal = 3
 
 [node name="ActionInfo" type="Label" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 14.0
 autowrap = true
 
 [node name="Sep0" type="HSeparator" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 18.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 22.0
 
 [node name="RoleSection" type="VBoxContainer" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 26.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 26.0
 
 [node name="Sep1" type="HSeparator" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 30.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 34.0
 
 [node name="FighterSection" type="VBoxContainer" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 38.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 38.0
 
 [node name="Sep2" type="HSeparator" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 42.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 46.0
 
 [node name="BuildSection" type="VBoxContainer" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 50.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 50.0
 
 [node name="Sep3" type="HSeparator" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 54.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 58.0
 
 [node name="ChecklistSection" type="VBoxContainer" parent="Margin/Main/Body/RightSplit/RightPane/RightPanel"]
 margin_top = 62.0
-margin_right = 420.0
+margin_right = 400.0
 margin_bottom = 62.0
 
 [node name="StatusLabel" type="Label" parent="Margin/Main"]
-margin_top = 684.0
+margin_top = 690.0
 margin_right = 1264.0
 margin_bottom = 704.0
 autowrap = true
@@ -242,6 +243,10 @@ pause_mode = 2
 popup_exclusive = true
 
 [node name="Text" type="Label" parent="Busy"]
+margin_left = 4.0
+margin_top = 4.0
+margin_right = 324.0
+margin_bottom = 84.0
 rect_min_size = Vector2( 320, 80 )
 text = "Building the fighter..."
 align = 1

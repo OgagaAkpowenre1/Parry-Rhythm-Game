@@ -185,3 +185,102 @@ static func bind_name(list, kind):
 			var pad = {0: "A", 1: "B", 2: "X", 3: "Y", 12: "D-up", 13: "D-down", 14: "D-left", 15: "D-right"}
 			names.append(pad.get(int(b[1]), "Button %d" % int(b[1])))
 	return "(none)" if names.empty() else PoolStringArray(names).join(", ")
+
+
+# off: the enemy's rhythm is never drained, and the song is always played to its end
+static func get_drain():
+	return bool(get_value("fight", "drain", true))
+
+
+# the ghost copies: "full" (the whole preview), "strike" (only where to press), "off"
+const TRAIL_MODES = ["full", "strike", "off"]
+
+
+static func get_trail_mode():
+	var v = str(get_value("trail", "mode", "full"))
+	return v if v in TRAIL_MODES else "full"
+
+
+# full mode: how visible the wind-up and recovery copies are, 0 - 1 (the strike copy is always bright)
+static func get_trail_other():
+	return clamp(float(get_value("trail", "other", 0.35)), 0.0, 1.0)
+
+
+static func get_spacing():
+	return bool(get_value("trail", "spacing", true))
+
+
+# the stage's width in screens
+static func get_stage_width():
+	return clamp(float(get_value("fight", "stage_width", 2.0)), 1.0, 3.0)
+
+
+static func get_warn_follow():
+	return bool(get_value("trail", "warn_follow", true))
+
+
+# how hard counters drive the enemy back, as a share of the PUSH TUNING values (battle_actors.gd)
+static func get_push_scale():
+	return clamp(float(get_value("fight", "push_scale", 0.7)), 0.0, 1.5)
+
+
+# 0 = each attack keeps its own wind-up length; else every attack winds up this many seconds (where there is room)
+static func get_windup():
+	if not bool(get_value("fight", "windup_on", false)):
+		return 0.0
+	return clamp(float(get_value("fight", "windup", 0.35)), 0.2, 0.6)
+
+
+# 0 = the score multiplier follows the assist settings; else the player's own
+static func get_custom_bonus():
+	if not bool(get_value("score", "custom_on", false)):
+		return 0.0
+	return clamp(float(get_value("score", "custom", 1.0)), 0.5, 3.0)
+
+
+# `action` gets this key or controller button AS WELL AS those it has; no other action keeps it
+static func add_bind(action, kind, code):
+	var binds = get_binds()
+	for other in ACTIONS:
+		var kept = []
+		for b in binds[other]:
+			if b[0] != kind or int(b[1]) != code:
+				kept.append(b)
+		if other == action:
+			kept.append([kind, code])
+		set_value("keys", other, kept)
+	apply_binds()
+
+
+static func clear_binds(action, kind):
+	var kept = []
+	for b in get_binds()[action]:
+		if b[0] != kind:
+			kept.append(b)
+	set_value("keys", action, kept)
+	apply_binds()
+
+
+# on: a counter lasts until you slip (a full counter run is possible); off: it ends with its phrase
+static func get_endless_counter():
+	return bool(get_value("fight", "endless_counter", true))
+
+
+# the ghost copies stay up while you counter (they are your timing cue then too)
+static func get_counter_ghosts():
+	return bool(get_value("trail", "during_counters", true))
+
+
+# on: the last few fighters' pictures stay in memory, so retries and rematches load at once
+static func get_keep_loaded():
+	return bool(get_value("fight", "keep_loaded", true))
+
+
+static func forget_loaded():
+	if _holder().has_meta("fighter_textures"):
+		_holder().remove_meta("fighter_textures")
+
+
+# the window: it is freed (and the pictures with it) before the renderer shuts down, which the Engine singleton is not
+static func _holder():
+	return Engine.get_main_loop().root

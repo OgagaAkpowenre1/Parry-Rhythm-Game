@@ -10,7 +10,7 @@ var note
 
 func _init():
 	window_title = "Controls"
-	rect_min_size = Vector2(480, 290)
+	rect_min_size = Vector2(620, 310)
 	var box = VBoxContainer.new()
 	box.anchor_right = 1.0
 	box.anchor_bottom = 1.0
@@ -32,10 +32,18 @@ func _init():
 		l.rect_min_size = Vector2(120, 0)
 		grid.add_child(l)
 		for kind in ["key", "joy"]:
+			var cell = HBoxContainer.new()
+			grid.add_child(cell)
 			var b = Button.new()
-			b.rect_min_size = Vector2(150, 30)
+			b.rect_min_size = Vector2(190, 30)
+			b.clip_text = true
 			b.connect("pressed", self, "_listen", [action, kind])
-			grid.add_child(b)
+			cell.add_child(b)
+			var x = Button.new()
+			x.text = "X"
+			x.hint_tooltip = "Remove all of these"
+			x.connect("pressed", self, "_on_clear", [action, kind])
+			cell.add_child(x)
 			buttons[action + kind] = b
 	note = Label.new()
 	note.autowrap = true
@@ -49,7 +57,7 @@ func _init():
 
 func _refresh():
 	waiting = []
-	note.text = "Click a button, then press the key or controller button. Esc cancels."
+	note.text = "Click a box, then press a key or controller button to ADD it. X empties a box. Esc cancels."
 	var binds = GameSettings.get_binds()
 	for action in GameSettings.ACTIONS:
 		buttons[action + "key"].text = GameSettings.bind_name(binds[action], "key")
@@ -83,7 +91,12 @@ func _input(event):
 	if value < 0:
 		return
 	get_tree().set_input_as_handled()
-	GameSettings.bind(waiting[0], waiting[1], value)
+	GameSettings.add_bind(waiting[0], waiting[1], value)
+	_refresh()
+
+
+func _on_clear(action, kind):
+	GameSettings.clear_binds(action, kind)
 	_refresh()
 
 

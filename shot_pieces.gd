@@ -24,6 +24,10 @@ const FIELDS = [
 	["hits", "This one hits", null, false],
 	["hold_mode", "During a hold note", ["keep firing", "one shot, stays"], "keep firing"],
 	["hold_frame", "Frame it stays on (0 = keeps playing)", null, 0],
+	["speed", "Playback speed (1 = as drawn)", null, 1.0],
+	["hold_loop_to", "Hold: loop up to frame (0 = freeze)", null, 0],
+	["size", "Size (1 = as drawn)", null, 1.0],
+	["opacity", "Opacity (1 = solid)", null, 1.0],
 ]
 const SKY = 420.0             # how high "above" is
 const ARC_H = 160.0
@@ -31,7 +35,7 @@ const STREAM = 0.12           # a held note: a travelling hit piece is fired aga
 const LINGER = 0.2            # an unanswered shot stays on the player this long
 const FLY_ON = 0.5            # a dodged shot keeps going this long
 
-const PRESETS = ["Bullet", "Beam", "Ground burst", "Rain", "Grenade"]
+const PRESETS = ["Bullet", "Beam", "Ground burst", "Rain", "Grenade", "Whole beam (drawn full length)"]
 
 
 static func opt(p, key):
@@ -53,6 +57,8 @@ static func preset(name):
 		"Beam":
 			return [{"part": "fly", "move": "stretch", "play": "loop", "face": true, "hits": true},
 					{"part": "spawn", "play": "loop", "face": true}, {"part": "impact", "move": "follow", "play": "loop", "face": true}]
+		"Whole beam (drawn full length)":
+			return [{"part": "fly", "at": "muzzle", "move": "stay", "hits": true, "hold_mode": "one shot, stays"}]
 		"Ground burst":
 			return [{"part": "fly", "at": "front", "hits": true}]
 		"Rain":
@@ -117,6 +123,44 @@ static func _beat_time(pack, p):
 	return s
 
 
+static func speed_of(p):
+	return max(float(opt(p, "speed")), 0.05)
+
+
+# seconds before the hit that a shot of `proj` is released. A piece that stays put (burst, whole beam) needs no flight time:
+# it starts on the attack's release frame and its "frame on the beat" lands on the note.
+static func travel_for(pack, proj, usual):
+	var h = hit_piece(pieces_of(proj))
+	if h == null or not pack.has_anim(h.get("anim", "")) or str(opt(h, "move")) != "stay":
+		return usual
+	return clamp(_beat_time(pack, h) / speed_of(h) - float(opt(h, "offset")), 0.02, 2.0)
+
+
+# the clock of a piece that stays put, on screen from `start` for `length` real seconds: the animation time to show, and when
+# it ends; [] when not showing. On a hold note a "frame it stays on" is played up to, kept until you let go, then played out.
+static func _stay_clock(p, c, t, start, length):
+	var sp = speed_of(p)
+	var e = t - start
+	var end = start + length
+	if c.hold > 0.0:
+		if int(opt(p, "hold_frame")) > 0:
+			var h = held_time(c.pack, p, 0.0) / sp
+			var release = max(c.t_hit + c.hold - start, h)
+			end += release - h
+			if e > h:
+				if e < release:
+					e = held_time(c.pack, p, e * sp) / sp          # frozen, or looping its frames
+				else:
+					e -= release - h
+		else:
+			end += c.hold
+			if length > 0.0:
+				e = fmod(max(e, 0.0), length)
+	if t < start or t >= end:
+		return []
+	return [e * sp, end]
+
+
 # the hit piece at time t for one arrival `th`: null when it is not on screen
 # the hit piece of a held note that is to arrive once and stay there
 static func freezes(p, c):
@@ -129,10 +173,21 @@ static func held_time(pack, p, e):
 	if n <= 0 or not pack.animations.has(p.anim):
 		return e
 	var frames = pack.animations[p.anim].frames
-	var s = 0.0
-	for i in range(int(min(n - 1, frames.size() - 1))):
-		s += float(frames[i].d)
-	return s + 0.001
+	var first = int(min(n - 1, frames.size() - 1))
+	var start = 0.0
+	for i in range(first):
+		start += float(frames[i].d)
+	var to = int(min(int(opt(p, "hold_loop_to")), frames.size()))
+	if to <= first + 1:
+		return start + 0.001                  # freeze on the one frame
+	var length = 0.0
+	for i in range(first, to):
+		length += float(frames[i].d)
+	return start + 0.001 + fposmod(max(e - start, 0.0), max(length - 0.002, 0.001))
+
+
+static func size_of(p):
+	return clamp(float(opt(p, "size")), 0.05, 10.0)
 
 
 static func _hit_state(p, c, t, th, stream):
@@ -156,7 +211,7 @@ static func _hit_state(p, c, t, th, stream):
 		var pos = a.linear_interpolate(b, u)
 		if move == "arc":
 			pos.y -= sin(min(u, 1.0) * PI) * ARC_H
-		var shown = t - dep
+		var shown = (t - dep) * speed_of(p)
 		if freezes(p, c) and not dodged and t >= th:
 			shown = held_time(c.pack, p, shown)
 		return {"pos": pos, "e": shown, "rot": rot}
@@ -168,18 +223,17 @@ static func _hit_state(p, c, t, th, stream):
 		if head <= 0.0 or tail >= (1.0 + FLY_ON / c.travel if dodged else 1.0) or answered:
 			return null
 		var p0 = a.linear_interpolate(b, max(tail, 0.0))
-		var shown2 = held_time(c.pack, p, t - dep) if freezes(p, c) and t >= th else t - dep
+		var shown2 = (t - dep) * speed_of(p)
+		if freezes(p, c) and t >= th:
+			shown2 = held_time(c.pack, p, shown2)
 		return {"pos": a.linear_interpolate(b, head), "e": shown2, "rot": (b - a).angle() - PI, "p0": p0}
-	var lead = _beat_time(c.pack, p)
-	var length = c.pack.anim_length(p.anim)
+	var lead = _beat_time(c.pack, p) / speed_of(p)
+	var length = c.pack.anim_length(p.anim) / speed_of(p)
 	var start = th + float(opt(p, "offset")) - lead
-	var end = start + length + c.hold
-	if t < start or t >= end:
+	var clock = _stay_clock(p, c, t, start, length)
+	if clock.empty():
 		return null
-	var e = t - start
-	if c.hold > 0.0:
-		e = fmod(e, length)
-	return {"pos": a, "e": e, "rot": 0.0}
+	return {"pos": a, "e": clock[0], "rot": 0.0}
 
 
 # everything to draw for one attack at time t.
@@ -207,6 +261,8 @@ static func draws(pieces, c, t):
 			st["anim"] = hit.anim
 			st["behind"] = str(opt(hit, "layer")) == "behind"
 			st["main"] = true
+			st["size"] = size_of(hit)
+			st["opacity"] = float(opt(hit, "opacity"))
 			out.append(st)
 			if main == null:
 				main = st
@@ -216,7 +272,7 @@ static func draws(pieces, c, t):
 	if move == "stretch":
 		hit_end = c.t_hit + max(c.hold, 0.15)
 	elif move == "stay" or move == "follow":
-		hit_end = c.t_hit - _beat_time(c.pack, hit) + c.pack.anim_length(hit.anim) + c.hold
+		hit_end = c.t_hit + (c.pack.anim_length(hit.anim) - _beat_time(c.pack, hit)) / speed_of(hit) + c.hold
 	for p in pieces:
 		if p == hit or not c.pack.has_anim(p.get("anim", "")):
 			continue
@@ -225,7 +281,7 @@ static func draws(pieces, c, t):
 		var at = str(opt(p, "at"))
 		if when == "impact" and c.outcome == "dodge" and (at == "target" or at == "target_feet"):
 			continue                # it never touched you
-		var length = c.pack.anim_length(p.anim)
+		var length = c.pack.anim_length(p.anim) / speed_of(p)
 		var looping = str(opt(p, "play")) == "loop"
 		var m = int(max(1.0, float(opt(p, "count"))))
 		for i in range(m):
@@ -236,7 +292,7 @@ static func draws(pieces, c, t):
 				start = c.t_hit
 			start += float(opt(p, "offset")) + i * float(opt(p, "delay"))
 			var shift = Vector2((i - (m - 1) * 0.5) * float(opt(p, "spacing")), 0)
-			var item = {"anim": p.anim, "e": t - start, "rot": 0.0, "behind": str(opt(p, "layer")) == "behind"}
+			var item = {"anim": p.anim, "e": (t - start) * speed_of(p), "rot": 0.0, "size": size_of(p), "opacity": float(opt(p, "opacity")), "behind": str(opt(p, "layer")) == "behind"}
 			if how == "follow":
 				if main == null:
 					continue
@@ -251,7 +307,12 @@ static func draws(pieces, c, t):
 					end = start + c.travel
 				elif looping:
 					end = max(hit_end, start + length) if when != "before" else c.t_hit - c.travel
-				if t < start or t >= end:
+				if how == "stay" and not looping and c.hold > 0.0 and int(opt(p, "hold_frame")) > 0:
+					var clock = _stay_clock(p, c, t, start, length)          # a flash that holds its frame too
+					if clock.empty():
+						continue
+					item.e = clock[0]
+				elif t < start or t >= end:
 					continue
 				item.pos = a
 				if how == "travel" or how == "arc" or how == "stretch":
@@ -261,7 +322,7 @@ static func draws(pieces, c, t):
 						item.pos.y -= sin(u * PI) * ARC_H
 					if how == "stretch":
 						item["p0"] = a
-				if opt(p, "face"):
+				if opt(p, "face") and (how != "stay" or at == "muzzle"):
 					item.rot = (b - a).angle() - PI
 			item.pos += shift
 			out.append(item)
@@ -275,5 +336,25 @@ static func backoff(pack, proj, c, p_front):
 	var h = hit_piece(pieces_of(proj))
 	if h == null or str(opt(h, "move")) != "stay" or not ["front", "feet", "target_feet"].has(str(opt(h, "at"))):
 		return 0.0
-	var edge = anchor(opt(h, "at"), h, c).x - proj.canvas.x * 0.5      # the side of the burst facing the player
+	var edge = anchor(opt(h, "at"), h, c).x - proj.canvas.x * 0.5 * size_of(h)      # the side of the burst facing the player
 	return max(0.0, c.target_feet.x + p_front - edge)
+
+
+# fills cfg.drawable and cfg.travels for MoveKit.prepare
+static func describe(pack, cfg):
+	cfg["drawable"] = {}
+	cfg["travels"] = {}
+	for id in pack.projectiles:
+		var proj = pack.projectile(id)
+		if has_art(pack, proj):
+			cfg.drawable[str(id)] = true
+			cfg.travels[str(id)] = travel_for(pack, proj, cfg.travel)
+
+
+# moves set to ranged that have nothing to shoot
+static func unarmed(pack, cfg):
+	var out = []
+	for id in pack.moves:
+		if FightKit.move_is_ranged(pack.moves[id], cfg.ranged) and not cfg.drawable.has(str(pack.moves[id].get("projectile", ""))):
+			out.append(id)
+	return out

@@ -230,6 +230,22 @@ var fx_state = null
 var flashes = true
 var counter_hits_only = true     # (Settings) a plain parry does not make the enemy flinch
 var counter_zoom = 1.0
+var drain = true                 # (Settings) off: rhythm is never drained, the song plays to its end
+var trail_mode = "full"          # ghost copies: "full" | "strike" | "off"
+var trail_other = 0.35           # full mode: visibility of the wind-up and recovery copies
+var endless_counter = true       # (Settings) a counter lasts until you slip
+var push_scale = 0.7             # counter push strength (Settings)
+var custom_bonus = 0.0           # the player's own score multiplier, 0 = by assist settings
+var offense = 0.0                # 0..1: how far the camera has swung to your attack
+var counter_ghosts = true        # (Settings) ghost copies show during counters too
+const InspectOverlay = preload("res://inspect_overlay.gd")
+var inspecting = false           # F8: frozen; "." steps one frame
+var overlay = null
+var finish_until = 0.0           # speed lines after a phrase's last parry
+var warn_follow = true           # quick follow-ups: the second blow is shown early and bright
+var spacing = true               # chained attacks land a step apart
+var arena = Rect2()              # the whole stage; wider than the screen, the camera slides along it
+var cam_x = null
 var pinning = true               # (Settings) cornered enemies stay pinned; timing costs ground
 var autoplay = false             # a perfect fighter plays (menu, or F7)
 var autoplay_used = false        # such a run is not saved
@@ -263,6 +279,18 @@ func _ready():
 	offset = GameSettings.get_offset()
 	GameSettings.apply_binds()
 	pinning = GameSettings.get_pinning()
+	drain = GameSettings.get_drain()
+	trail_mode = GameSettings.get_trail_mode()
+	trail_other = GameSettings.get_trail_other()
+	spacing = GameSettings.get_spacing()
+	warn_follow = GameSettings.get_warn_follow()
+	counter_ghosts = GameSettings.get_counter_ghosts()
+	push_scale = GameSettings.get_push_scale()
+	endless_counter = GameSettings.get_endless_counter()
+	custom_bonus = GameSettings.get_custom_bonus()
+	_update_bonus()
+	var wide = size.x * GameSettings.get_stage_width()
+	arena = Rect2((size.x - wide) * 0.5, 0.0, wide, size.y)
 	autoplay = Engine.has_meta("autoplay") and bool(Engine.get_meta("autoplay"))
 	autoplay_used = autoplay
 	actors = BattleActors.new(self)
@@ -321,10 +349,10 @@ func _ready():
 	player_home = player.position
 	enemy_stand = enemy_home
 	ghost.position = enemy.position
-	if pinning:
+	if pinning or wide > size.x:
 		var floor_draw = GroundDraw.new()
 		add_child(floor_draw)
-		floor_draw.setup(size.x * 0.03, size.x * 0.97, player.position.y)
+		floor_draw.setup(arena.position.x + size.x * 0.03, arena.end.x - size.x * 0.03, player.position.y)
 
 	# melee enemies close the gap so the blow lands at striking range
 	var any_melee = false                       # a character can mix ranged and melee moves
@@ -363,6 +391,11 @@ func _ready():
 	cfg["movement"] = preload("res://move_director.gd").load_settings(song_file)   # <map>.movement.json over user://movement.json
 	choreo["director"] = cfg.movement.enabled
 	cfg["instant"] = INSTANT_ATTACKS
+	var windup = GameSettings.get_windup()
+	if windup > 0.0:
+		cfg["instant_min"] = windup
+		cfg["instant_max"] = windup
+		cfg["instant_floor"] = 0.05          # ... but never longer than the room there is
 	# where the fighters meet: from their hitboxes (MoveKit.contact_close). Without the data in the characters the fixed MELEE_REACH above is used.
 	cfg["home_gap"] = enemy_home.x - player_home.x
 	cfg["p_front"] = player_pack.body_front
@@ -419,7 +452,7 @@ func _ready():
 	ring.setup(self)
 	hud.add_child(ring)
 	hud.adopt_label(label)
-	if SHOW_RHYTHM_METER:
+	if SHOW_RHYTHM_METER and drain:
 		rhythm_meter = load("res://rhythm_meter.gd").new()
 		hud.mount_top(rhythm_meter)
 	music.connect("finished", self, "_on_song_finished")
@@ -506,10 +539,68 @@ func is_fake(a):
 #   delay : extra seconds the enemy waits at the wind-up keyframe before striking (delayed strike)
 #   show : how long the strike (or a feint's pull-back) stays up, capped so quick follow-ups fit
 func _prepare_attacks():
+	preload("res://shot_pieces.gd").describe(enemy_pack, cfg)
+	var unarmed = preload("res://shot_pieces.gd").unarmed(enemy_pack, cfg)
+	if not unarmed.empty():
+		push_warning("No projectile art for ranged move(s) %s: they strike up close" % PoolStringArray(unarmed).join(", "))
 	attacks = MoveKit.prepare(attacks, enemy_pack, cfg)
 
 
+# ---- inspecting a fight ----------------------------------------------------------------------------------
+func toggle_overlay():
+	if overlay == null:
+		overlay = InspectOverlay.new()
+		overlay.setup(self)
+		add_child(overlay)
+	else:
+		overlay.queue_free()
+		overlay = null
+
+
+func set_inspecting(on):
+	if on == inspecting:
+		return
+	if on:
+		if ended or not timer.is_stopped():
+			return
+		var now = song_time()
+		inspecting = true
+		autoplay_used = true              # a run that was frozen is not saved
+		_time_override = now
+		if overlay == null:
+			toggle_overlay()
+		show_msg("FROZEN   .  next frame     F8 resume     (run not saved)")
+	else:
+		inspecting = false
+		var resume = _time_override
+		_time_override = -1.0
+		_last_time = resume
+		var at = max(resume - offset, 0.0)
+		if music.stream != null:
+			music.seek(at)
+		if cue_player:
+			cue_player.seek(at)
+		label.text = ""
+	music.stream_paused = on
+	if cue_player:
+		cue_player.stream_paused = on
+
+
+func inspect_step():
+	if not inspecting:
+		return
+	_time_override += 1.0 / 60.0
+	hitstop_until = 0
+	_advance(1.0 / 60.0)
+
+
 func _process(delta):
+	if inspecting:
+		return
+	_advance(delta)
+
+
+func _advance(delta):
 	# countdown label while the timer is running
 	if not timer.is_stopped():
 		label.text = str(int(ceil(timer.time_left)))
@@ -578,6 +669,9 @@ func _update_fx(t):
 			SongFx.add_aura(fx_state.auras, "player", Color("ffd23a"), 0.9 if score.combo >= 25 else 0.55)
 		if not broken and rhythm_left < rhythm_total * 0.25:          # the enemy's last stand
 			SongFx.add_aura(fx_state.auras, "enemy", Color("ff3030"), 0.7)
+	fx_state.bars = max(fx_state.bars, 0.7 * offense)          # black bars close in while you are on the attack
+	if t < finish_until:
+		fx_state.lines = Color(1, 1, 1, 0.8 * clamp((finish_until - t) / 0.3, 0.0, 1.0))
 	if not flashes:
 		fx_state.flash.a = 0.0
 		fx_state.shake = 0.0
@@ -608,8 +702,17 @@ func hitstop(ms):
 func _update_camera(t, delta):
 	if cam == null:
 		return
-	var bounds = Rect2(Vector2.ZERO, get_viewport_rect().size)
+	# the camera's window is one screen of the stage, sliding after the two fighters a step behind them
+	var screen = get_viewport_rect().size
+	var mid = (player.position.x + enemy_stand.x) * 0.5
+	var want = clamp(mid - screen.x * 0.5, arena.position.x, arena.end.x - screen.x)
+	cam_x = want if cam_x == null else lerp(cam_x, want, min(1.0, 4.0 * delta))
+	# never so late that a fighter leaves the picture
+	var edge = screen.x * 0.08
+	cam_x = clamp(cam_x, max(enemy_stand.x - screen.x + edge, arena.position.x), max(min(player.position.x - edge, arena.end.x - screen.x), arena.position.x))
+	var bounds = Rect2(Vector2(cam_x, 0.0), screen)
 	if not camera_on or ended:
+		cam.rotation = 0.0
 		CameraKit.apply_to_camera2d(cam, {"center": bounds.position + bounds.size * 0.5, "zoom": 1.0})
 		return
 	cam_kick = lerp(cam_kick, 0.0, min(1.0, 7.0 * delta))
@@ -617,12 +720,16 @@ func _update_camera(t, delta):
 	var h = enemy_pack.height if enemy_pack.height > 0.0 else 160.0
 	var view = CameraKit.view(shot, player.position, enemy_stand, h, bounds, cam_tune)
 	var countering = judge.in_counter(input_i) or t < counter_zoom_until
-	counter_zoom = lerp(counter_zoom, 1.14 if countering else 1.0, min(1.0, 8.0 * delta))
+	offense = lerp(offense, 1.0 if countering else 0.0, min(1.0, 7.0 * delta))
+	counter_zoom = lerp(counter_zoom, 1.12 if countering else 1.0, min(1.0, 8.0 * delta))
 	view.zoom *= counter_zoom
+	view.center.x += (enemy_stand.x - view.center.x) * 0.35 * offense          # lean in toward the one you are beating back
 	if fx_state != null:
 		view.zoom *= fx_state.zoom
 		view.center += Vector2(sin(t * 71.0), cos(t * 93.0)) * 16.0 * fx_state.shake
 	CameraKit.apply_to_camera2d(cam, view)
+	cam.rotating = true
+	cam.rotation = -0.03 * offense                                             # and tip the picture a little
 
 
 func kind_of(a):
@@ -670,6 +777,9 @@ func _unhandled_input(event):
 			elif event.scancode == KEY_ESCAPE:
 				get_tree().change_scene(MENU_SCENE)
 		return
+	if inspecting and event is InputEventKey and event.pressed and event.scancode == KEY_PERIOD:
+		inspect_step()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.scancode == KEY_F3 and meter:
 			meter.visible = not meter.visible
@@ -678,6 +788,10 @@ func _unhandled_input(event):
 				pauser.open_menu()
 			else:
 				get_tree().change_scene(MENU_SCENE)
+		elif event.scancode == KEY_F8:
+			set_inspecting(not inspecting)
+		elif event.scancode == KEY_F9:
+			toggle_overlay()
 		elif event.scancode == KEY_F4:
 			get_tree().change_scene(CALIBRATION_SCENE)
 		elif event.scancode == KEY_F5 and cue_player:
@@ -728,6 +842,9 @@ func cue_db():
 
 
 func _update_bonus():
+	if custom_bonus > 0.0:
+		score.bonus = custom_bonus
+		return
 	score.bonus = BattleScore.assist_bonus(ring_mode, cues_on and count_in and GameSettings.get_cue_volume() > 0.0, markers)
 
 

@@ -14,7 +14,7 @@ static func show(host):
 	var score = host.score
 	var left = int(round(host.rhythm_left / host.rhythm_total * 100.0))
 	var summary = score.summary(host.broken, left)
-	var key = BattleScore.book_key(GameSettings.get_pick("song", host.MAP_DIR + host.MAP_FILE), host.enemy_pack.path, host.player_pack.path)
+	var key = BattleScore.book_key(GameSettings.get_pick("song", host.MAP_DIR + host.MAP_FILE), host.enemy_pack.path, host.player_pack.path, not host.drain, host.custom_bonus > 0.0)
 	var rec = {"new_best": false, "first": false, "previous": null, "plays": 0}
 	if not host.autoplay_used:                  # the perfect fighter's runs never become your best
 		rec = BattleScore.submit(key, summary)
@@ -147,11 +147,11 @@ class Screen extends CanvasLayer:
 		margin.add_child(box)
 
 		var broken = summary["broken"]
-		title_label = _label("RHYTHM BROKEN" if broken else "SURVIVED", 34, "ffd23f" if broken else "ffffff", Label.ALIGN_CENTER)
+		title_label = _label("RHYTHM BROKEN" if broken else ("SURVIVED" if host.drain else "SONG COMPLETE"), 34, "ffd23f" if broken else "ffffff", Label.ALIGN_CENTER)
 		box.add_child(title_label)
 		if host.autoplay_used:
 			box.add_child(_label("AUTOPLAY: this score is not saved", 14, "ffd43b", Label.ALIGN_CENTER))
-		box.add_child(_label("%s  -  score x%.2f" % [BattleScore.RING_NAMES.get(host.ring_mode, host.ring_mode), score.bonus], 14, "aaaaaa", Label.ALIGN_CENTER))
+		box.add_child(_label("%s  -  score x%.2f" % ["Your own multiplier" if host.custom_bonus > 0.0 else BattleScore.RING_NAMES.get(host.ring_mode, host.ring_mode), score.bonus], 14, "aaaaaa", Label.ALIGN_CENTER))
 
 		var head = HBoxContainer.new()
 		head.alignment = BoxContainer.ALIGN_CENTER
@@ -189,7 +189,7 @@ class Screen extends CanvasLayer:
 			["PERFECT", str(c["perfect"])], ["GOOD", str(c["good"])],
 			["MISSED", str(c["missed"] + c["dropped"])], ["FEINTS FALLEN FOR", str(c["feints"])],
 			["PARRIES", str(c["parries"])], ["DODGES", str(c["dodges"])],
-			["HOLDS HELD", "%d  (dropped %d)" % [c["held"], c["dropped"]]], ["ENEMY RHYTHM LEFT", "%d %%" % summary["rhythm_left"]],
+			["HOLDS HELD", "%d  (dropped %d)" % [c["held"], c["dropped"]]], ["ENEMY RHYTHM LEFT", "%d %%" % summary["rhythm_left"] if host.drain else "not drained"],
 			["AVERAGE TIMING", "%s%d ms" % ["+" if avg >= 0 else "", int(round(avg))]], ["TYPICAL ERROR", "%d ms" % int(round(score.typical_error_ms()))]]
 		for r in rows:
 			grid.add_child(_label(r[0], 14, "999999"))

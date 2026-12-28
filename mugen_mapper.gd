@@ -67,6 +67,7 @@ var lift_box
 var lift_spins = {}
 var lift_down
 var lift_view
+var lift_preview_check
 var _setting_lift = false
 var move_box
 var atk_box
@@ -80,6 +81,9 @@ var pose_label
 var stagger_box
 var end_opt
 var chan_opt
+var chan_row
+var chan_from
+var chan_to
 var aspeed_spin
 var speed_spin
 var use_opt
@@ -372,7 +376,9 @@ func _build_ui():
 	atk_box.add_child(_label("Anticipation frame: the wind-up pose the enemy holds while the player reads the attack (a startup frame number)", true))
 	antic_spin = SpinBox.new()
 	antic_spin.step = 1
+	antic_spin.connect("value_changed", self, "_on_antic_changed")
 	atk_box.add_child(antic_spin)
+	var leap_start = atk_box.get_child_count()
 	atk_box.add_child(_label("Leap (optional): the enemy rises to this height (px) during the wind-up and is this high at the strike. 0 and 0 = stays on the ground.", true))
 	var air_row = HBoxContainer.new()
 	atk_box.add_child(air_row)
@@ -420,11 +426,23 @@ func _build_ui():
 	leap_view = LeapView.new()
 	leap_view.visible = false
 	atk_box.add_child(leap_view)
+	_fold(atk_box, leap_start, atk_box.get_child_count(), "Leap (jump) settings")
 	atk_box.add_child(_label("While a HOLD note lasts, the attack's strike frames:", true))
 	chan_opt = OptionButton.new()
 	chan_opt.add_item("Hold the last strike frame")
 	chan_opt.add_item("Loop (play over and over, like a barrage)")
+	chan_opt.add_item("Loop only a range of frames")
+	chan_opt.connect("item_selected", self, "_on_chan")
 	atk_box.add_child(chan_opt)
+	chan_row = HBoxContainer.new()
+	atk_box.add_child(chan_row)
+	chan_row.add_child(_label("frames"))
+	chan_from = SpinBox.new()
+	chan_row.add_child(chan_from)
+	chan_row.add_child(_label("to"))
+	chan_to = SpinBox.new()
+	chan_row.add_child(chan_to)
+	chan_row.visible = false
 	parts_label = _label("", true)
 	atk_box.add_child(parts_label)
 	strike_check = CheckBox.new()
@@ -605,8 +623,15 @@ func _build_ui():
 	lift_box.add_child(lift_down)
 	lift_box.add_child(_button("Use the fighter's own jump height", "_on_lift_own"))
 	lift_box.add_child(_button("Hold at the peak (floating)", "_on_lift_float"))
+	lift_preview_check = CheckBox.new()
+	lift_preview_check.text = "Show the jump preview (filmstrip, and the raised sprite above)"
+	lift_preview_check.pressed = true
+	lift_preview_check.connect("toggled", self, "_on_lift_preview_toggled")
+	lift_box.add_child(lift_preview_check)
+	lift_box.add_child(_button("Remove the jump (then press Assign)", "_on_lift_remove"))
 	lift_view = LeapView.new()
 	lift_box.add_child(lift_view)
+	_fold(lift_box, 0, lift_box.get_child_count(), "Jump / height settings")
 	row.add_child(_button("Assign", "_on_assign"))
 	row.add_child(_button("Remove this action's roles", "_on_clear"))
 
@@ -877,10 +902,15 @@ func _update_info(auto_role = true):
 		land_spin.value = int(air["land"]) if typeof(air) == TYPE_DICTIONARY else 0
 		_update_jump_hint()
 		var ch_now = str(existing.get("channel", "")) if existing != null else ""
-		chan_opt.selected = 1 if (ch_now == "loop" or (ch_now == "" and existing != null and existing.has("projectile"))) else 0
+		chan_opt.selected = 2 if ch_now == "range" else (1 if (ch_now == "loop" or (ch_now == "" and existing != null and existing.has("projectile"))) else 0)
+		chan_row.visible = chan_opt.selected == 2
+		for spin in [chan_from, chan_to]:
+			spin.max_value = max(a.frames.size() - 1, 0)
+		chan_from.value = int(existing.get("channel_from", 0)) if existing != null else 0
+		chan_to.value = int(existing.get("channel_to", a.frames.size() - 1)) if existing != null else a.frames.size() - 1
 		parts_label.text = "Startup %d frames, contact %d, recovery %d." % [n, parts["contact"].size(), parts["recovery"].size()]
 		if n == 0:
-			parts_label.text += " It hits on its first frame, so there is no wind-up to read."
+			parts_label.text += " It hits on its first frame, so there is no wind-up to read (the anticipation frame can only be 0)."
 	else:
 		suggest_label.text = ""
 		parts_label.text = "This action has no attack boxes. It can be a Pose, the Idle loop, the Defeated animation or a projectile part. To use it as an Attack, tick \"Mark the strike frames myself\" below and choose the frames."
@@ -1573,7 +1603,11 @@ func _on_assign():
 				Builder.clear_attack_strike(mapping, cur_id)
 			Builder.set_attack_air(mapping, cur_id, peak_spin.value, land_spin.value,
 				int(take_spin.value) if take_check.pressed else -1, int(apex_spin.value) if take_check.pressed else -1, descend_check.pressed)
-			Builder.set_attack_channel(mapping, cur_id, "loop" if chan_opt.selected == 1 else "hold")
+			Builder.set_attack_channel(mapping, cur_id, ["hold", "loop", "range"][chan_opt.selected])
+			var ce = Builder.attack_entry(mapping, cur_id)
+			if ce != null and chan_opt.selected == 2:
+				ce["channel_from"] = int(chan_from.value)
+				ce["channel_to"] = int(max(chan_to.value, chan_from.value))
 			var msg = "Action %d is now a %s attack." % [cur_id, Builder.DIRS[dir_opt.selected]]
 			if atk_style_opt.selected == 1 and _attack_projectile() != "":
 				Builder.set_attack_ranged(mapping, cur_id, _attack_projectile(), int(fire_spin.value), pending_muzzle)
@@ -1619,6 +1653,31 @@ func _on_assign():
 				Builder.set_projectile_part(mapping, pid, part, cur_id)
 			_status("Action %d%s is now the %s of projectile '%s'." % [cur_id, where, part, pid])
 	_changed()
+
+
+# moves the children from..to of `parent` under a button that shows and hides them (hidden to begin with)
+func _fold(parent, from_i, to_i, title):
+	var nodes = []
+	for i in range(from_i, to_i):
+		nodes.append(parent.get_child(i))
+	var body = VBoxContainer.new()
+	body.visible = false
+	var head = Button.new()
+	head.text = "+ " + title
+	head.align = Button.ALIGN_LEFT
+	head.connect("pressed", self, "_on_fold", [head, body, title])
+	parent.add_child(head)
+	parent.move_child(head, from_i)
+	parent.add_child(body)
+	parent.move_child(body, from_i + 1)
+	for n in nodes:
+		parent.remove_child(n)
+		body.add_child(n)
+
+
+func _on_fold(head, body, title):
+	body.visible = not body.visible
+	head.text = ("- " if body.visible else "+ ") + title
 
 
 # the slots the Assign button would fill now, for the height controls
@@ -1690,6 +1749,18 @@ func _on_lift_own():
 	lift_spins["lift"].value = int(round(js["peak"]))
 
 
+func _on_lift_preview_toggled(_on):
+	_update_lift_preview()
+
+
+func _on_lift_remove():
+	_setting_lift = true
+	lift_spins["lift"].value = 0
+	lift_spins["lift_land"].value = 0
+	_setting_lift = false
+	_update_lift_preview()
+
+
 func _on_lift_float():
 	_setting_lift = true
 	if lift_spins["lift"].value <= 0:
@@ -1707,6 +1778,9 @@ func _on_lift_float():
 func _update_slot_jump():
 	if lift_view == null or lift_box == null or not lift_box.visible or cur_action == null or src == null:
 		return false
+	lift_view.visible = lift_preview_check.pressed
+	if not lift_preview_check.pressed:
+		return false                              # the ordinary preview takes over again
 	var v = _lift_values()
 	var n = cur_action.frames.size()
 	var last = n - 1
@@ -2096,8 +2170,21 @@ func _on_strike_changed(_v = null):
 		antic_spin.value = Builder.default_anticipation(src, cur_action, e)
 	parts_label.text = "Startup %d frames, strike %d, recovery %d." % [n, parts["contact"].size(), parts["recovery"].size()]
 	if n == 0:
-		parts_label.text += " It hits on its first frame, so there is no wind-up to read."
+		parts_label.text += " It hits on its first frame, so there is no wind-up to read (the anticipation frame can only be 0)."
 	_show_frame(int(scrub.value))
+
+
+func _on_chan(i):
+	chan_row.visible = i == 2
+
+
+func _on_antic_changed(v):
+	if _setting or cur_action == null:
+		return
+	var e = Builder.attack_entry(mapping, cur_id)
+	if e != null:
+		e["anticipation"] = int(v)
+		_changed()
 
 
 func _on_strip_toggled(on):
@@ -2351,6 +2438,8 @@ func _on_preview_fight():
 	if not problems.empty():
 		_status("The checklist is not empty yet: " + problems[0], false)
 		return
+	if not _size_checked("_on_preview_fight"):
+		return
 	var out = "user://preview/" + str(mapping.get("name", "fighter")).to_lower().replace(" ", "_")
 	var r = yield(_build_in_background(out), "completed")
 	if not r["ok"]:
@@ -2382,8 +2471,47 @@ func _other_player_pack():
 	return null
 
 
+# ---- a warning before building something huge ----------------------------------------------------------
+const BIG_BUILD_MB = 400
+var size_dialog = null
+var _size_ok = false
+var _size_next = ""
+
+
+# true when the build may go ahead; otherwise asks, and calls `method` again on yes
+func _size_checked(method):
+	if _size_ok:
+		_size_ok = false
+		return true
+	var m = {}
+	var res = Builder.build(src, mapping, "", m)
+	var mb = int(m.get("bytes", 0) / 1048576)
+	if not res["ok"] or mb <= BIG_BUILD_MB:
+		return true                       # problems are reported by the build itself
+	if size_dialog == null:
+		size_dialog = ConfirmationDialog.new()
+		size_dialog.window_title = "Very large fighter"
+		size_dialog.get_ok().text = "Build anyway"
+		size_dialog.connect("confirmed", self, "_on_size_confirmed")
+		add_child(size_dialog)
+	var c = m.get("canvas", Vector2())
+	size_dialog.dialog_text = ("This fighter would need about %d MB of memory once loaded (%d images, each pose %dx%d px).\n" % [mb, m.get("images", 0), int(c.x), int(c.y)]
+			+ "That can freeze or crash the computer. Check the height (scale) and any large jump heights first.")
+	_size_next = method
+	size_dialog.popup_centered()
+	_status("Not built: about %d MB in memory. Check the height setting." % mb, false)
+	return false
+
+
+func _on_size_confirmed():
+	_size_ok = true
+	call(_size_next)
+
+
 func _on_build():
 	if src == null:
+		return
+	if not _size_checked("_on_build"):
 		return
 	_status("Building...")
 	var out_dir = out_edit.text.strip_edges()

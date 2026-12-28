@@ -65,3 +65,39 @@ Settings "Cornering" (on): the enemy stays pinned; late or early parries and hit
 Dodges keep their ground (whiffs too): no drift or snap back, except against your own wall.
 F7 or the fight menu's checkbox: perfect autoplay, not saved. Settings > Controls: keyboard and pad (actions fight_*).
 Title: Calibrate timing. Fight menu shows the saved best.
+
+## Trails, chain spacing, wide stage, full songs (untested by eye)
+Settings: enemy rhythm can be drained (off = play the whole song, separate bests); ghost copies full / strike only / off, wind-up and
+recovery visibility; space out chained attacks (CHAIN_STEP in battle_actors.gd); stage width 1-3 screens (default 2), camera follows.
+Ranged attacks: the strike copy shows the release, not the arrival. The recorder preview has none of this.
+
+## Feel and settings (untested by eye)
+Settings: counter push % (default 70), same wind-up for every attack (off), own score bonus (separate bests). Controls take several inputs.
+Counters: camera leans and tips toward the enemy, black bars. Walk/run/dash now follow real on-screen movement.
+Mapper: the jump preview on non-attack sprites can be hidden; Remove the jump button.
+
+## Counter runs, connecting counters, retreat (untested by eye)
+Settings "Counters last until you slip" (on): a successful dodge no longer ends a run; a hit or miss does.
+While countering, the player stands where the attack's box meets the enemy's body (battle_actors._update_engage).
+Every other phrase of a counter the enemy backs away at a walk (_retreat).
+
+## Ghosts in counters, shots keep their path (untested by eye)
+Settings "Show ghost copies during counters" (on). An answered shot aims at where the player stood, not where they move to.
+
+## Projectiles pass (checked on aoko and miyako in headless tests; untested by eye)
+Staying pieces: "frame it stays on" holds through a hold note; "playback speed"; released so their beat frame lands on the note (no flight wait).
+Jump back from any projectile (preset px, lead time), before the hit; you stay and the enemy walks in. Ghost/push version removed.
+No placeholder bullets or beams: a ranged move without projectile art strikes up close (warned). Stretch crop fixed.
+Preview window: pause, step, scrub, time to beat. Preset "Whole beam (drawn full length)".
+
+## Projectile guide, hold loop, size and opacity (untested by eye)
+PROJECTILES.md. Piece fields hold_loop_to, size, opacity. A staying piece turns to face only at the muzzle.
+
+## Swings, step-in, anticipation, inspect mode, hold ranges, finishers, folding (untested by eye)
+Parry swings stay up for their animation (0.22-0.5 s). Counter step-in is spread over the time to the note. Anticipation saves at once.
+F8 freeze, "." step, F9 overlay (inspect_overlay.gd); a frozen run is not saved. Attack hold: "Loop only a range of frames" (rebuild).
+Every phrase's last parry (2+ notes): speed lines (needs song effects on) and a shove. Jump settings fold away in the mapper.
+Still to do: attack effects (sparks on melee attacks).
+
+## Big-build warning, kept fighters (untested by eye)
+The mapper asks before a build over 400 MB in memory (BIG_BUILD_MB). Settings "Keep fighters loaded between fights" (on, last 3).

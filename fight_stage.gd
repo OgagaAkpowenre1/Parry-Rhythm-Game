@@ -195,6 +195,7 @@ func set_chart(taps):
 		return
 	cfg.erase("movebook")
 	cfg.erase("phrased")                          # ChoreoKit works out again whether this chart has phrase styles
+	Pieces.describe(pack, cfg)
 	entries = MoveKit.prepare(taps, pack, cfg)
 
 
@@ -254,7 +255,8 @@ func show_time(t):
 		move_label.rect_position = Vector2(12, 10)
 		world.get_parent().add_child(move_label)
 	move_label.text = str(move.get("name", "")).replace("_", " ")
-	player.position = player_stand + Vector2(-dodge.x, -dodge.y)
+	var clear = _jump_back(t)
+	player.position = player_stand + Vector2(-max(dodge.x, clear), -dodge.y)
 
 	# player
 	if rx.has("player_pose"):
@@ -458,34 +460,9 @@ func _muzzle_of(a):
 	return muzzle[a.dir]
 
 
-func _update_bullets(t):
-	var used = 0
-	if true:                                          # (is_ranged says per attack whether it fires)
-		for i in range(entries.size()):
-			var a = entries[i]
-			if not FightKit.is_ranged(a, cfg):
-				continue
-			if FightKit.is_fake(a) or FightKit.hold_len(a) > 0.0:
-				continue                              # feints fire nothing; holds fire a beam
-			var p = FightKit.bullet_progress(a, t, cfg)
-			if p < 0.0:
-				continue                              # not fired yet
-			var dodged = autoplay and FightKit.kind_of(a) == "dodge"
-			var alive_until = 1.0                     # without a player action it stops at the target
-			if autoplay:
-				alive_until = 1.0 + (BULLET_FLY_ON / cfg.travel if dodged else 0.0)
-			if p > alive_until:
-				continue
-			if not dodged:
-				p = min(p, 1.0)
-			var from = enemy_stand + _muzzle_of(a)
-			var to = player_stand + aim[a.dir]
-			var slot = _bullet_slot(used, a)
-			slot.node.position = from.linear_interpolate(to, p)
-			slot.node.visible = true
-			used += 1
-	for k in range(used, bullet_pool.size()):
-		bullet_pool[k].node.visible = false
+func _update_bullets(_t):
+	for slot in bullet_pool:          # shots are art only (_update_art)
+		slot.node.visible = false
 
 
 # ---- projectile art: a pure function of the moment, like everything else here ----------------------
@@ -508,7 +485,7 @@ func _update_art(t):
 		if autoplay and FightKit.kind_of(a) == "dodge":
 			outcome = "dodge"
 		var c = {"pack": pack, "from": enemy_stand + _muzzle_of(a), "feet": enemy_stand, "target": player_stand + aim[a.dir],
-			"target_feet": player_stand, "travel": cfg.travel, "t_hit": a.t, "hold": FightKit.hold_len(a),
+			"target_feet": player_stand, "travel": FightKit.travel_of(a, cfg), "t_hit": a.t, "hold": FightKit.hold_len(a),
 			"outcome": outcome, "outcome_t": a.t}
 		view.show(proj, c, t, i, a)
 	view.finish()
@@ -520,37 +497,6 @@ func _update_art(t):
 # let go. A dodged beam flies on past; a blocked one stops at the player and sparks.
 
 func _update_beams(t, rx):
-	var used = 0
-	if true:                                          # (beam_range says per attack whether it is ranged)
-		for i in range(entries.size()):
-			var a = entries[i]
-			if a.t - cfg.travel > t:
-				break                                 # sorted by time: nothing later has been fired yet
-			if FightKit.hold_len(a) <= 0.0:
-				continue
-			var flies = autoplay and FightKit.kind_of(a) == "dodge"
-			var r = FightKit.beam_range(a, t, cfg, flies)
-			if r.empty():
-				continue
-			while beam_pool.size() <= used:
-				beam_pool.append(_make_beam())
-			var from = enemy_stand + _muzzle_of(a)
-			var to = player_stand + aim[a.dir]
-			if Pieces.has_art(pack, _proj_of(a)):
-				continue                              # drawn with its art by _update_art
-			var slot = beam_pool[used]
-			var p0 = from.linear_interpolate(to, r[0])
-			var p1 = from.linear_interpolate(to, r[1])
-			var nrm = (to - from).normalized().tangent()
-			slot.outer.polygon = PoolVector2Array([p0 + nrm * 9.0, p1 + nrm * 9.0, p1 - nrm * 9.0, p0 - nrm * 9.0])
-			slot.outer.color = Color(FightKit.attack_color(a).r, FightKit.attack_color(a).g,
-				FightKit.attack_color(a).b, 0.75)
-			slot.core.polygon = PoolVector2Array([p0 + nrm * 3.0, p1 + nrm * 3.0, p1 - nrm * 3.0, p0 - nrm * 3.0])
-			slot.node.visible = true
-			used += 1
-	for k in range(used, beam_pool.size()):
-		beam_pool[k].node.visible = false
-
 	# sparks where a held parry is blocking (a beam, or the barrage of a melee enemy)
 	if rx.has("blocking"):
 		spark.position = player_stand + aim[rx.dir]
@@ -625,3 +571,24 @@ func _circle(radius, steps = 12):
 		var ang = TAU * i / steps
 		pts.append(Vector2(cos(ang), sin(ang)) * radius)
 	return pts
+
+
+# how far the previewed player is jumping back from a shot at time t (as in the fight; here it steps home again afterwards,
+# since the preview shows each attack by itself)
+func _jump_back(t):
+	var out = 0.0
+	for i in range(entries.size()):
+		var a = entries[i]
+		if not FightKit.is_ranged(a, cfg) or FightKit.is_fake(a):
+			continue
+		var proj = _proj_of(a)
+		if not Pieces.has_art(pack, proj):
+			continue
+		var start = a.t - float(proj.get("backoff_lead", 0.25))
+		var stop = a.t + FightKit.hold_len(a) + 0.35
+		if t < start or t > stop + 0.25:
+			continue
+		var ctx = {"from": enemy_stand + _muzzle_of(a), "feet": enemy_stand, "target": player_stand + aim[a.dir], "target_feet": player_stand}
+		var px = Pieces.backoff(pack, proj, ctx, p_pack.body_front)
+		out = max(out, px * smoothstep(0.0, 1.0, (t - start) / 0.18) * (1.0 - smoothstep(0.0, 1.0, (t - stop) / 0.25)))
+	return out

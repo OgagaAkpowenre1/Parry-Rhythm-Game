@@ -24,6 +24,11 @@ var panel = null
 var piece_opt = null
 var rows = {}                # piece option -> control
 var backoff_spin = null
+var lead_spin = null
+var pause_check = null
+var scrub = null
+var beat_label = null
+var beats = []
 var tune_note = null
 var _loading = false
 
@@ -37,13 +42,13 @@ var time_label = null
 
 func _init():
 	window_title = "Preview fight"
-	rect_min_size = Vector2(AREA.x + PANEL_W + 34, AREA.y + 100)
+	rect_min_size = Vector2(AREA.x + PANEL_W + 34, AREA.y + 134)
 	resizable = false
 	var box = VBoxContainer.new()
 	box.margin_left = 10
 	box.margin_top = 8
 	box.margin_right = AREA.x + 14
-	box.margin_bottom = AREA.y + 90
+	box.margin_bottom = AREA.y + 124
 	add_child(box)
 	var row = HBoxContainer.new()
 	box.add_child(row)
@@ -72,6 +77,26 @@ func _init():
 	shot_opt.connect("item_selected", self, "_on_show")
 	pick.add_child(shot_opt)
 	_make_panel()
+	var line = HBoxContainer.new()
+	box.add_child(line)
+	pause_check = CheckBox.new()
+	pause_check.text = "Pause"
+	line.add_child(pause_check)
+	for step in [["<", -1], [">", 1]]:
+		var b = Button.new()
+		b.text = step[0]
+		b.hint_tooltip = "One sixtieth of a second"
+		b.connect("pressed", self, "_on_step", [step[1]])
+		line.add_child(b)
+	scrub = HSlider.new()
+	scrub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scrub.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	scrub.step = 0.001
+	scrub.connect("value_changed", self, "_on_scrub")
+	line.add_child(scrub)
+	beat_label = Label.new()
+	beat_label.rect_min_size = Vector2(190, 0)
+	line.add_child(beat_label)
 	area = Control.new()
 	area.rect_min_size = AREA
 	area.rect_clip_content = true
@@ -151,7 +176,35 @@ func _restart_stage():
 	stage.set_chart(taps)
 	end_t = float(taps[taps.size() - 1]["t"]) + 3.0
 	t = 0.0
+	beats = []
+	for tap in taps:
+		beats.append(float(tap["t"]))
+	scrub.max_value = end_t
+	_show()
+
+
+func _show():
 	stage.show_time(t)
+	scrub.set_block_signals(true)
+	scrub.value = t
+	scrub.set_block_signals(false)
+	var near = 1.0e9
+	for b in beats:
+		if abs(t - b) < abs(near):
+			near = t - b
+	beat_label.text = "ON THE BEAT" if abs(near) < 0.009 else "beat %+.2f s" % -near
+
+
+func _on_scrub(v):
+	pause_check.pressed = true
+	t = v
+	_show()
+
+
+func _on_step(dir):
+	pause_check.pressed = true
+	t = clamp(t + dir / 60.0, 0.0, end_t)
+	_show()
 
 
 func _on_autoplay(on):
@@ -166,10 +219,11 @@ func _on_restart():
 func _process(delta):
 	if stage == null or not visible:
 		return
-	t += delta
-	if t > end_t:
-		t = 0.0
-	stage.show_time(t)
+	if not pause_check.pressed:
+		t += delta
+		if t > end_t:
+			t = 0.0
+	_show()
 	time_label.text = "   %.1f / %.1f s" % [t, end_t]
 
 
@@ -210,7 +264,11 @@ func _make_panel():
 		_row(box, f[1], c)
 	backoff_spin = _spin(0)
 	backoff_spin.connect("value_changed", self, "_on_backoff")
-	_row(box, "Player backs off (0 = auto)", backoff_spin)
+	_row(box, "Player jumps back (px, 0 = auto)", backoff_spin)
+	lead_spin = _spin(0.25)
+	lead_spin.max_value = 2.0
+	lead_spin.connect("value_changed", self, "_on_lead")
+	_row(box, "... this long before the hit (s)", lead_spin)
 	tune_note = Label.new()
 	tune_note.autowrap = true
 	tune_note.rect_min_size = Vector2(PANEL_W - 20, 0)
@@ -277,6 +335,7 @@ func _show_piece():
 		else:
 			c.value = float(v)
 	backoff_spin.value = float(enemy.projectile(projectile_id()).get("backoff", 0.0))
+	lead_spin.value = float(enemy.projectile(projectile_id()).get("backoff_lead", 0.25))
 	_loading = false
 
 
@@ -319,4 +378,13 @@ func _on_backoff(v):
 	enemy.projectile(projectile_id())["backoff"] = v
 	if _saved() != null:
 		_saved()["backoff"] = v
+		mapper._changed()
+
+
+func _on_lead(v):
+	if _loading:
+		return
+	enemy.projectile(projectile_id())["backoff_lead"] = v
+	if _saved() != null:
+		_saved()["backoff_lead"] = v
 		mapper._changed()

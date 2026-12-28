@@ -53,6 +53,11 @@ static func is_ranged(a, cfg):
 	return a.get("ranged", cfg.ranged)
 
 
+# seconds from the release of a ranged attack to its hit (MoveKit.prepare sets a["travel"] from cfg.travels)
+static func travel_of(a, cfg):
+	return float(a.get("travel", cfg.travel))
+
+
 # a move's style, with `default` (the character's setting) for a move that does not say
 static func move_is_ranged(mv, default):
 	return str(mv.get("style", "ranged" if default else "melee")) == "ranged"
@@ -60,7 +65,7 @@ static func move_is_ranged(mv, default):
 
 # the moment the shot leaves the muzzle (ranged: `travel` seconds before the hit) or the blow lands (melee)
 static func fire_time(a, cfg):
-	return a.t - (cfg.travel if is_ranged(a, cfg) else 0.0)
+	return a.t - (travel_of(a, cfg) if is_ranged(a, cfg) else 0.0)
 
 
 # when the enemy's strike pose appears: the firing moment, or earlier when the move fires on a later
@@ -98,8 +103,8 @@ static func beam_range(a, t, cfg, flies_on = false):
 	if length <= 0.0 or not is_ranged(a, cfg):
 		return []
 	var t0 = fire_time(a, cfg)
-	var head = (t - t0) / cfg.travel
-	var tail = (t - (t0 + length)) / cfg.travel
+	var head = (t - t0) / travel_of(a, cfg)
+	var tail = (t - (t0 + length)) / travel_of(a, cfg)
 	var limit = 1.6 if flies_on else 1.0
 	if head <= 0.0 or tail >= limit:
 		return []

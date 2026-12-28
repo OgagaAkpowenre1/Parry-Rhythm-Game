@@ -967,7 +967,7 @@ static func set_attack_channel(m, aid, mode):
 	var e = attack_entry(m, aid)
 	if e == null:
 		return false
-	e["channel"] = "loop" if str(mode) == "loop" else "hold"
+	e["channel"] = str(mode) if str(mode) in ["loop", "range"] else "hold"
 	return true
 
 
@@ -1319,6 +1319,9 @@ static func build_combos(src, m):
 
 static func notes(src, m):
 	var out = []
+	for e in m.get("attacks", []):
+		if str(e.get("style", "")) == "ranged" and not m.get("projectiles", {}).has(str(e.get("projectile", ""))):
+			out.append("Action %s is ranged but has no projectile: it will strike up close." % str(e.get("action", "?")))
 	var cs = m.get("combos", {})
 	if typeof(cs) == TYPE_DICTIONARY:
 		var built = build_combos(src, m)
@@ -1446,7 +1449,8 @@ static func loop_start_slot(src, a, n_slots, hold):
 # ---- building --------------------------------------------------------------------------------------
 
 # returns {"ok": bool, "problems": [..], "dir": out_dir, "frames": n, "files": n}
-static func build(src, m, out_dir):
+# With `measure` (a dictionary) nothing is written: it is filled with what the build would weigh in memory once loaded.
+static func build(src, m, out_dir, measure = null):
 	upgrade_mapping(m)
 	var problems = validate(src, m)
 	if not problems.empty():
@@ -1544,6 +1548,15 @@ static func build(src, m, out_dir):
 			frames[mid + "_r00"] = _spec(specs, last)
 			mv["recovery"].append({"f": mid + "_r00", "d": RECOVERY_FALLBACK})
 		mv["channel"] = mv["contact"].duplicate(true)
+		if str(e.get("channel", "")) == "range":          # a hold note loops these frames of the action instead
+			var lo = int(clamp(int(e.get("channel_from", 0)), 0, a.frames.size() - 1))
+			var hi = int(clamp(int(e.get("channel_to", lo)), lo, a.frames.size() - 1))
+			var looped = []
+			for i in range(lo, hi + 1):
+				var hid = "%s_h%02d" % [mid, i - lo]
+				frames[hid] = _spec(specs, a.frames[i])
+				looped.append({"f": hid, "d": src.frame_seconds(a.frames[i], hold) / sp})
+			mv["channel"] = looped
 		mv["ghost"] = mv["contact"][0]["f"]
 		# melee, or ranged: fire_frame is a frame of the action, fire_time the seconds from the start of the
 		# move to that frame, muzzle the px from the fighter's feet (scaled, y negative = up)
@@ -1561,7 +1574,7 @@ static func build(src, m, out_dir):
 		var chan = str(e.get("channel", ""))
 		if chan == "":
 			chan = "loop" if e.has("projectile") else "hold"
-		mv["channel_mode"] = chan
+		mv["channel_mode"] = "loop" if chan == "range" else chan
 		if e.has("air"):
 			mv["air"] = {"peak": _scaled(e["air"]["peak"], scale), "land": _scaled(e["air"]["land"], scale)}
 			for k in ["takeoff", "apex"]:                              # frame numbers: not scaled
@@ -1641,13 +1654,13 @@ static func build(src, m, out_dir):
 
 	# geometry and baking: one canvas big enough for every frame, with the feet at the same spot in all of them
 	var geo = _geometry(src, specs)
-	var baked = _bake(src, specs, geo, scale, out_dir, "poses", "p", str(m.get("filter", "auto")))
+	var baked = _bake(src, specs, geo, scale, out_dir, "poses", "p", str(m.get("filter", "auto")), measure)
 	if not baked["ok"]:
 		return baked
 	var files = baked["files"]
 	var count = files.size()
 	var portrait = ""
-	for k in range(n_idle):
+	for k in range(n_idle if measure == null else 0):
 		portrait = _write_portrait(out_dir, files.get(frames.get("idle_%02d" % k, ""), ""))
 		if portrait != "":
 			break
@@ -1660,9 +1673,11 @@ static func build(src, m, out_dir):
 	for id in frames:
 		frame_files[id] = files[frames[id]]
 	# projectiles: each on its own canvas and anchor (the projectile's origin), apart from the character's frames
-	var pj = _bake_projectiles(src, m, out_dir, scale, hold, anims)
+	var pj = _bake_projectiles(src, m, out_dir, scale, hold, anims, measure)
 	if not pj["ok"]:
 		return pj
+	if measure != null:
+		return {"ok": true, "problems": []}
 	for fid in pj["frames"]:
 		frame_files[fid] = pj["frames"][fid]
 	# the older one-style-per-character setting: ranged only when every attack is
@@ -1892,7 +1907,18 @@ static func _geometry(src, specs):
 
 # bakes each distinct frame once onto the canvas of `geo`, as <subdir>/<prefix>000.png ...
 # {"ok", "problems", "files": spec key -> relative path}
-static func _bake(src, specs, geo, scale, out_dir, subdir, prefix, filter = "auto"):
+static func _bake(src, specs, geo, scale, out_dir, subdir, prefix, filter = "auto", measure = null):
+	if measure != null:
+		var w = _canvas_px(geo["cw"], scale)
+		var h = _canvas_px(geo["ch"], scale)
+		measure["bytes"] = measure.get("bytes", 0) + specs.size() * w * h * 4
+		measure["images"] = measure.get("images", 0) + specs.size()
+		if subdir == "poses":
+			measure["canvas"] = Vector2(w, h)
+		var none = {}
+		for key in specs:
+			none[key] = ""
+		return {"ok": true, "problems": [], "files": none, "blank": 0}
 	var dir = Directory.new()
 	if dir.make_dir_recursive(out_dir + "/" + subdir) != OK:
 		return {"ok": false, "problems": ["could not create the folder " + out_dir + "/" + subdir]}
@@ -1929,7 +1955,7 @@ static func _bake(src, specs, geo, scale, out_dir, subdir, prefix, filter = "aut
 # "proj_<name>_<part>" with frame ids "p_<name>_<action>_<index>".
 # {"ok", "problems", "projectiles": {name: {"kind", "fly", "spawn"?, "impact"?, "anchor", "canvas"}},
 #  "frames": id -> file, "files": image count}
-static func _bake_projectiles(src, m, out_dir, scale, hold, anims):
+static func _bake_projectiles(src, m, out_dir, scale, hold, anims, measure = null):
 	var docs = {}
 	var frame_files = {}
 	var n_files = 0
@@ -1964,7 +1990,7 @@ static func _bake_projectiles(src, m, out_dir, scale, hold, anims):
 			if r.get("hits", false):
 				pdoc["fly"] = aid
 		var geo = _geometry(src, specs)
-		var baked = _bake(src, specs, geo, scale, out_dir, "projectiles", pid + "_", str(m.get("filter", "auto")))
+		var baked = _bake(src, specs, geo, scale, out_dir, "projectiles", pid + "_", str(m.get("filter", "auto")), measure)
 		if not baked["ok"]:
 			return baked
 		for fid in frame_spec:
@@ -1972,6 +1998,7 @@ static func _bake_projectiles(src, m, out_dir, scale, hold, anims):
 		n_files += baked["files"].size()
 		pdoc["anchor"] = [_scaled(geo["ox"], scale), _scaled(geo["oy"], scale)]
 		pdoc["backoff"] = float(pr.get("backoff", 0.0))
+		pdoc["backoff_lead"] = float(pr.get("backoff_lead", 0.25))
 		pdoc["canvas"] = [_canvas_px(geo["cw"], scale), _canvas_px(geo["ch"], scale)]
 		docs[pid] = pdoc
 	return {"ok": true, "problems": [], "projectiles": docs, "frames": frame_files, "files": n_files}

@@ -75,6 +75,11 @@ func _first_of_phrase(idx):
 	return idx == 0 or phrase_of(idx - 1) != phrase_of(idx)
 
 
+# the last note of a phrase that had more than one: parrying it is a finisher, counter or not
+func _is_finisher(idx):
+	return _last_of_phrase(idx) and idx > 0 and phrase_of(idx - 1) == phrase_of(idx)
+
+
 func _last_of_phrase(idx):
 	return idx + 1 >= host.attacks.size() or phrase_of(idx + 1) != phrase_of(idx)
 
@@ -83,7 +88,7 @@ func _last_of_phrase(idx):
 func in_counter(idx):
 	if counter_phrase < 0 or idx < 0 or idx >= host.attacks.size() or host.is_fake(host.attacks[idx]):
 		return false
-	return host.kind_of(host.attacks[idx]) != "dodge" and phrase_of(idx) == counter_phrase
+	return host.kind_of(host.attacks[idx]) != "dodge" and (host.endless_counter or phrase_of(idx) == counter_phrase)
 
 
 func _open_counter(idx, off):
@@ -96,9 +101,11 @@ func _open_counter(idx, off):
 # the enemy was parried. It only shows a hit on a counter, or when there is room before the next note.
 func _enemy_hit(idx, dir, t):
 	var counter = in_counter(idx)
-	var finish = counter and _last_of_phrase(idx)
+	var finish = _is_finisher(idx)
 	host.hit_dir = dir
-	if counter:
+	if finish:
+		host.finish_until = t + 0.55
+	if counter or finish:
 		host.actors.counter_push(t, finish)
 		host.counter_zoom_until = t + 0.5
 	elif host.counter_hits_only:               # it just keeps attacking: no hit frame, stagger or knockback
@@ -107,7 +114,7 @@ func _enemy_hit(idx, dir, t):
 		host.actors.clash()
 		host.actors.back_off(idx, t)
 		return
-	if host.actors.exchange(idx, "enemy", t, true, counter, finish):
+	if host.actors.exchange(idx, "enemy", t, true, counter or finish, finish):
 		host.hit_until = t + (0.45 if finish else host.HIT_TIME)
 		host.stagger_until = host.hit_until + host.STAGGER_TIME
 	else:
@@ -126,14 +133,15 @@ func on_parry_success(idx):
 	var dir = host.attacks[idx].dir
 	var opened = _open_counter(idx, t - host.attacks[idx].t)
 	var counter = in_counter(idx)
-	var finish = counter and _last_of_phrase(idx)
+	var finish = _is_finisher(idx)
 	host.show_msg("FINISH!" if finish else ("COUNTER!" if opened else ("HIT!" if counter else "PARRY!")))
 	host.play_sfx("parry")
 	host.projectiles._remove_bullet_for(idx)
 	_enemy_hit(idx, dir, t)
 	if not (counter and host.actors.play_attack(idx, t)):
-		host.actors.set_player(_pose("strike_" + dir, idx), host.PLAYER_POSE_TIME, t)
-	if not counter:                             # the less exact the parry, the more ground it costs
+		var pose = _pose("strike_" + dir, idx)
+		host.actors.set_player(pose, host.actors.swing_time(pose), t)
+	if not counter and not _is_finisher(idx):   # the less exact the parry, the more ground it costs
 		var miss_by = max(abs(t - host.attacks[idx].t) - PERFECT, 0.0) / max(host.WINDOW - PERFECT, 0.001)
 		if miss_by > 0.0:
 			host.actors.lose_ground(host.actors.LOSE_GROUND * miss_by, t)
@@ -180,7 +188,7 @@ func try_dodge():
 # Unlike a parry, a dodge doesn't hurt the enemy: no stagger, the bullet flies on past.
 func on_dodge_success(idx):
 	var t = host.song_time()
-	if host.kind_of(host.attacks[idx]) != "dodge" or host.attacks[idx].get("barrage", false):
+	if not host.endless_counter and (host.kind_of(host.attacks[idx]) != "dodge" or host.attacks[idx].get("barrage", false)):
 		counter_phrase = -1                 # dodging a note you could have countered gives the turn back
 	host.show_msg("DODGE!")
 	host.play_sfx("dodge")
@@ -202,8 +210,6 @@ func on_miss(idx, t, msg = "MISS"):
 		host.hold_outcome[idx] = "hit"
 	if msg == "FEINT!":
 		host.stats.feints += 1
-	else:
-		host.actors.lose_ground(host.actors.HIT_GROUND, t)
 	_change_rhythm(host.REGAIN_ON_HIT)  # a mistake lets the enemy recover
 	host.show_msg(msg)
 	host.play_sfx("hit")
@@ -216,7 +222,7 @@ func on_miss(idx, t, msg = "MISS"):
 
 
 func _change_rhythm(units):
-	if host.broken:
+	if host.broken or not host.drain:
 		return
 	host.rhythm_left = clamp(host.rhythm_left + units, 0.0, host.rhythm_total)
 	if host.rhythm_meter:

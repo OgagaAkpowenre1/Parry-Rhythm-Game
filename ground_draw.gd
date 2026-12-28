@@ -20,6 +20,10 @@ func _draw():
 	while x <= right:
 		draw_line(Vector2(x, floor_y + 4), Vector2(x - 14, floor_y + 22), Color(1, 1, 1, 0.14), 2.0)
 		x += 70.0
+	var px = left + 210.0                     # far posts, so movement across a wide stage can be seen
+	while px < right - 100.0:
+		draw_line(Vector2(px, floor_y - 190), Vector2(px, floor_y), Color(1, 1, 1, 0.07), 6.0)
+		px += 420.0
 	for edge in [left, right]:
 		draw_rect(Rect2(edge - 5, floor_y - 260, 10, 260), Color(1.0, 0.75, 0.3, 0.3))
 		draw_line(Vector2(edge, floor_y - 260), Vector2(edge, floor_y), Color(1.0, 0.85, 0.45, 0.8), 2.0)

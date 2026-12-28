@@ -186,7 +186,7 @@ static func samples(entries, t, cfg, choreo_tune, pack, tune):
 			alpha = lerp(tune.delay_alpha, tune.alpha_max, pow(1.0 - tau_now / tune.delay_ramp, tune.power))
 		var col2 = kind_col
 		col2.a = alpha * flick
-		out.append({"T": ta1, "frame": a1.ghost if delay > 0.0 else pc.frame, "dx": pc.mo.enemy, "dy": pc.mo.lift, "alpha": col2.a, "color": col2})
+		out.append({"T": ta1, "frame": a1.ghost if delay > 0.0 else pc.frame, "dx": pc.mo.enemy, "dy": pc.mo.lift, "alpha": col2.a, "color": col2, "strike": true})
 
 	# a copy that is under the real enemy adds nothing
 	var kept = []

@@ -32,6 +32,11 @@ func _draw():
 		if age >= SHOW or (FightKit.is_fake(a) and int(age / 0.03) % 2 == 1):
 			continue
 		var r = SIZE * (1.0 - 0.5 * age / SHOW)
+		if i + 1 < host.attacks.size() and host.attacks[i + 1].t - a.t <= 0.5 and host.warn_follow:
+			# a quick follow-up: a second, smaller star beside the first, in the second blow's colour
+			var c2 = FightKit.attack_color(host.attacks[i + 1])
+			draw_circle(Vector2(SIZE * 1.5, 0), r * 0.5, c2)
+			draw_arc(Vector2(SIZE * 1.5, 0), r * 0.75, 0.0, TAU, 20, Color(1, 1, 1), 3.0, true)
 		var pts = PoolVector2Array()
 		for k in range(8):
 			var rr = r if k % 2 == 0 else r * 0.28

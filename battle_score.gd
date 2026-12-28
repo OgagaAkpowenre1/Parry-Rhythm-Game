@@ -162,8 +162,9 @@ func summary(broken, rhythm_left_pct):
 
 # ---- the best run of each song and fighter pair, kept in user://scores.json ------------------------------------------
 
-static func book_key(song, enemy, player):
-	return "%s|%s|%s" % [song, enemy, player]
+static func book_key(song, enemy, player, full = false, custom = false):
+	# full songs, and runs with your own multiplier, keep their own bests
+	return "%s|%s|%s" % [song, enemy, player] + ("|full" if full else "") + ("|custom" if custom else "")
 
 
 static func load_book():

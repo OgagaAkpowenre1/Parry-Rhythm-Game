@@ -17,7 +17,7 @@ const FINISH_GROUND = 0.7        # ground the finisher wins
 const COUNTER_KNOCK = 2.0        # jolt of a counter hit
 const FINISH_KNOCK = 3.0         # jolt of the finisher
 const LOSE_GROUND = 0.25         # ground you lose for a parry at the very edge of the timing window (perfect = 0)
-const HIT_GROUND = 0.35          # ground you lose when a blow lands
+const HIT_GROUND = 0.5           # how far a blow knocks you back; you stay there and the enemy comes after you
 const BARRAGE_NOTES = 4          # attacks a cornered enemy turns into dodge-only ones
 # =====================================================================================================================
 
@@ -125,8 +125,12 @@ func exchange(idx, loser, t, contact = true, counter = false, finish = false):
 	var force = 1.0
 	if loser == "enemy":
 		full = counter or gap > HIT_ANIM_GAP
-		force = FINISH_KNOCK if finish else (COUNTER_KNOCK if counter else (1.0 if full else 0.4))      # a clash barely moves it
-	if contact:
+		force = FINISH_KNOCK * host.push_scale if finish else (COUNTER_KNOCK * host.push_scale if counter else (1.0 if full else 0.4))      # a clash barely moves it
+	if contact and loser == "player":
+		# no jolt that springs back: you are knocked away and stay there
+		flashes[loser] = t
+		dodge_keep(idx, t, (host.player_pack.height if host.player_pack.height > 0.0 else 160.0) * HIT_GROUND)
+	elif contact:
 		var t1 = t + min(gap, PUSH_MAX_TIME)
 		var room = t1 - t
 		if room > 0.05:
@@ -149,26 +153,61 @@ func clash():
 	spark_node.clash((host.player.position + host.enemy.position) * 0.5 + Vector2(0, -h * 0.6))
 
 
-# a burst on the ground pushes the player clear of it, whether it was parried, dodged or taken
-func back_off(idx, t):
-	var shots = host.projectiles
-	var a = host.attacks[idx]
-	if not FightKit.is_ranged(a, host.cfg):
+const EVADE_LEAD = 0.25        # the jump starts this long before the hit (a projectile may set "backoff_lead")
+const EVADE_TIME = 0.18
+var evade = null               # {"idx", "px", "t0", "t1"}
+var evaded = {}
+
+
+func _evade_x(t):
+	return 0.0 if evade == null else evade.px * smoothstep(0.0, 1.0, (t - evade.t0) / EVADE_TIME)
+
+
+func _update_evade(t):
+	if evade != null:
+		if t >= evade.t1:                       # over: you stay there, and the enemy comes after you
+			var i = evade.idx
+			var now = Keep.at(keep, t)
+			var p = evade.px + max(now.p - now.e, 0.0)
+			drive_from -= now.e
+			drive_to -= now.e
+			var live = _live_off()
+			var t_next = host.attacks[i + 1].t if i + 1 < host.attacks.size() else -1.0
+			keep = Keep.plan(t, p, 0.0, 0.0, t_next, true)
+			keep.p = p
+			keep.e1 = p
+			keep["knock"] = true
+			keep_idx = i
+			keep_off = live
+			evade = null
 		return
-	var proj = shots._proj_of(a)
-	if not shots._has_art(proj):
+	for i in range(max(host.input_i - 1, 0), host.attacks.size()):
+		var a = host.attacks[i]
+		if a.t > t + 1.0:
+			break
+		if evaded.has(i) or not FightKit.is_ranged(a, host.cfg) or host.is_fake(a) or host.judge.in_counter(i):
+			continue
+		var proj = host.projectiles._proj_of(a)
+		if not host.projectiles._has_art(proj):
+			continue
+		var start = a.t - float(proj.get("backoff_lead", EVADE_LEAD))
+		if t < start or t > a.t + 0.1:
+			continue
+		var ctx = host.projectiles.shot_context(i)
+		var px = Pieces.backoff(host.enemy_pack, proj, ctx, host.player_pack.body_front)
+		px = min(px, max(drive_at(t) - ground_min(), 0.0))
+		evaded[i] = true
+		if px <= 0.0:
+			continue
+		if str(Pieces.opt(Pieces.hit_piece(Pieces.pieces_of(proj)), "move")) == "stay":
+			host.projectiles.frozen[i] = ctx.target_feet          # a burst goes off where you were, not where you jump to
+		evade = {"idx": i, "px": px, "t0": t, "t1": a.t + FightKit.hold_len(a) + 0.35}
 		return
-	var px = Pieces.backoff(host.enemy_pack, proj, shots.shot_context(idx), host.player_pack.body_front)
-	if px <= 0.0:
-		return
-	var gap = PUSH_MAX_TIME
-	if idx + 1 < host.attacks.size():
-		gap = min(gap, host.attacks[idx + 1].t - t)
-	if gap > 0.05:
-		var cur = pushes.get("player", null)
-		if cur != null and cur.t0 == t:
-			px = max(px, cur.to)
-		_push("player", px, t, t + gap)
+
+
+# (the old springing push away from a ground burst: the jump back above replaces it), whether it was parried, dodged or taken
+func back_off(_idx, _t):
+	pass
 
 
 func _flash(who, t):
@@ -193,11 +232,14 @@ func _thin_trail(samples, t):
 # stands (lunge in, tremble, knockback after a parry) and which frame it shows.
 # Returns the MoveKit state, which the ghosts and the marker are drawn from.
 # note `idx` was dodged (a held one: it is over): stay out, and let the enemy come after you
-func dodge_keep(idx, t):
+# dist < 0: the distance of your dodge. dist >= 0: knocked back that far by a blow (same rule: you stay, the enemy follows)
+func dodge_keep(idx, t, dist_in = -1.0):
+	if evade != null and evade.idx == idx:
+		return                          # already jumping clear of this one
 	var a = host.attacks[idx]
 	var total = 1.0
-	var dist = ChoreoKit.dodge_motion(host.player_pack, "dodge_" + a.dir, total * 0.5, total).x
-	var held = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total()).x
+	var dist = ChoreoKit.dodge_motion(host.player_pack, "dodge_" + a.dir, total * 0.5, total).x if dist_in < 0.0 else dist_in
+	var held = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total()).x if dist_in < 0.0 else 0.0
 	var now = Keep.at(keep, t)
 	var left = max(now.p - now.e, 0.0)          # what the enemy had not yet followed of the last dodge
 	drive_from -= now.e                          # ... and what it had is ground already
@@ -205,12 +247,13 @@ func dodge_keep(idx, t):
 	var room = max(drive_at(t) - ground_min(), 0.0)          # your own wall
 	var target = max(min(left + dist, room), held)
 	var t_next = host.attacks[idx + 1].t if idx + 1 < host.attacks.size() else -1.0
-	if host.input_i == idx:                      # a whiffed dodge: that note is still coming
+	if host.input_i == idx and a.t > t:          # a whiffed dodge: that note is still coming
 		t_next = a.t
 	var live = _live_off()
 	keep = Keep.plan(t, max(left, held), 0.0, 0.0, t_next, true)
 	keep.p = target
 	keep.e1 = target                             # the enemy follows the whole way, ranged ones too: the gap ends up as before
+	keep["knock"] = dist_in >= 0.0
 	keep_idx = idx
 	keep_off = live
 
@@ -227,11 +270,11 @@ func drive_at(T, lag = 0.0):
 
 # how far the ground can move: + pins the enemy against the right wall, - you against the left
 func ground_max():
-	return max(host.get_viewport_rect().size.x * 0.92 - host.enemy_home.x, 0.0)
+	return max(host.arena.end.x - host.get_viewport_rect().size.x * 0.08 - host.enemy_home.x, 0.0)
 
 
 func ground_min():
-	return -max(host.player_home.x - host.get_viewport_rect().size.x * 0.08, 0.0)
+	return -max(host.player_home.x - host.arena.position.x - host.get_viewport_rect().size.x * 0.08, 0.0)
 
 
 func ground_move(px, t):
@@ -248,7 +291,7 @@ func _enemy_h():
 
 
 func counter_push(t, finish):
-	ground_move(_enemy_h() * (FINISH_GROUND if finish else COUNTER_GROUND), t)
+	ground_move(_enemy_h() * (FINISH_GROUND if finish else COUNTER_GROUND) * host.push_scale, t)
 
 
 func lose_ground(share, t):
@@ -319,6 +362,8 @@ func followed(T):
 func _chase_texture(t, st):
 	if keep == null or t < keep.t + Keep.CUT or t >= keep.c1:
 		return null
+	if keep.get("knock", false) and t < keep.c0:          # it landed its blow: let it finish before coming after you
+		return null
 	if not (st.phase == "idle" or st.i == keep_idx):
 		return null                                   # the next attack has begun: it shows
 	if t >= keep.c0 and keep.e1 > keep.e0 + 1.0:
@@ -344,7 +389,10 @@ func update_enemy(t, delta):
 	# 5. where the two fighters stand: ChoreoKit (stance, approach, retreat, sway; the player steps in too),
 	# plus the tremble of a delayed strike and the knockback after a parry
 	var off = ChoreoKit.motion(host.attacks, t, host.cfg, st, host.choreo, host.broken)
+	_update_evade(t)
 	_settle(t)
+	_retreat(t, delta)
+	shift_weight = move_toward(shift_weight, 0.0 if host.judge.in_counter(host.input_i) else 1.0, 6.0 * delta)
 	_ease_drive(t, delta)
 	_barrage(t)
 	var after = Keep.at(keep, t)
@@ -355,10 +403,10 @@ func update_enemy(t, delta):
 	host.motion = off
 	host.knock = lerp(host.knock, 0.0, min(1.0, host.KNOCK_RETURN * delta))
 	var shake = MoveKit.shake_at(host.attacks, st, t, host.cfg)
-	host.enemy_stand = Vector2(min(host.enemy_home.x - off.enemy + push_at("enemy", t) - after.e + drive_at(t), host.get_viewport_rect().size.x * 0.95), host.enemy_home.y - off.lift)
+	host.enemy_stand = Vector2(min(host.enemy_home.x - off.enemy + push_at("enemy", t) - after.e + drive_at(t) - spread_at(t), host.arena.end.x - host.get_viewport_rect().size.x * 0.05), host.enemy_home.y - off.lift)
 	host.enemy.position = host.enemy_stand + Vector2(host.knock, 0) + shake
 	var dodge = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total())
-	host.player.position = Vector2(max(host.player_home.x + off.player - max(dodge.x, after.p) - push_at("player", t) + drive_at(t, DRIVE_FOLLOW), host.get_viewport_rect().size.x * 0.05), host.player_home.y - dodge.y)
+	host.player.position = Vector2(max(host.player_home.x + off.player - max(dodge.x - _evade_x(t), after.p) - _evade_x(t) - push_at("player", t) + drive_at(t, DRIVE_FOLLOW) - spread_at(t), host.arena.position.x + host.get_viewport_rect().size.x * 0.05), host.player_home.y - dodge.y)
 	move = director_at(t)
 	if not move.empty():
 		var base_gap = host.enemy_stand.x - host.player.position.x
@@ -366,9 +414,13 @@ func update_enemy(t, delta):
 		host.player.position += move.player
 		var apart = Director.keep_apart(host.player.position.x, host.enemy_stand.x, base_gap, host.enemy_pack.height * 0.45)
 		var w = host.get_viewport_rect().size.x
-		host.enemy_stand.x = clamp(host.enemy_stand.x + apart, w * 0.05, w * 0.95)
-		host.player.position.x = clamp(host.player.position.x - apart, w * 0.05, w * 0.95)
+		var lo = host.arena.position.x + w * 0.05          # the STAGE's ends, not the screen's
+		var hi = host.arena.end.x - w * 0.05
+		host.enemy_stand.x = clamp(host.enemy_stand.x + apart, lo, hi)
+		host.player.position.x = clamp(host.player.position.x - apart, lo, hi)
 		host.enemy.position = host.enemy_stand + Vector2(host.knock, 0) + shake
+	_update_engage(t, delta)
+	track_gaits(t, delta)
 	host.player.self_modulate = _flash("player", t)
 	host.enemy.self_modulate = _flash("enemy", t)
 
@@ -406,6 +458,11 @@ func _update_ghosts(t, st):
 	follow_ghost.visible = false
 	for g in next_ghosts:
 		g.visible = false
+	_update_warning(t)
+	if host.trail_mode == "off":
+		for tg in trail:
+			tg.visible = false
+		return
 	if host.cfg.get("instant", false) and host.ghost_tune.enabled:
 		_update_trail(t)                                        # instant attacks: the trail shows what is coming
 		return
@@ -425,12 +482,152 @@ func _update_ghosts(t, st):
 			_show_ghost(g, host.e_tex[spec.tex], spec.color, Vector2(host.enemy_home.x - ChoreoKit.ghost_dx(spec, host.attacks, host.cfg, host.choreo), host.enemy_home.y - ChoreoKit.ghost_dy(spec, host.attacks, host.cfg, host.choreo)))
 
 
+# ---- chained attacks spread out ------------------------------------------------------------------------
+# In a chain each hit lands a step further along (both fighters move, so the gap is unchanged), which gives every strike copy
+# its own spot. After the chain they are back. It is not ground won or lost.
+const CHAIN_GAP = 0.65        # attacks this close together are one chain
+const CHAIN_STEP = 0.45       # of the enemy's height, per hit
+const CHAIN_MAX = 4
+# ---- your counters CONNECT ------------------------------------------------------------------------------
+# While you counter, you stand where the attack you are about to play (its attack box) just reaches the enemy's body.
+var engage = 0.0              # px you have stepped in (or back) for it
+var attack_id = ""            # the counter move now playing
+const ENGAGE_OVERLAP = 8.0
+
+
+func _update_engage(t, delta):
+	var countering = host.judge.in_counter(host.input_i) and not host.broken
+	var playing = player_pose.begins_with("atk:") and t - player_start < _pose_total()
+	var want = 0.0
+	var rate = 6.0
+	var time_left = -1.0             # > 0: step in over the time there is, rather than snap there
+	# a dodge in the middle of a counter run: stay as you are; the step in comes after it
+	if not countering and not playing and host.judge.counter_phrase >= 0 and host.input_i < host.attacks.size() and not host.broken:
+		want = engage
+	if countering or playing:
+		var id = attack_id
+		var dir = ""
+		# once the last blow has landed, take up the distance for the next one
+		if countering and (not playing or t - player_start > _pose_total() * 0.5):
+			var note = host.attacks[host.input_i]
+			dir = note.dir
+			id = host.player_pack.counter_move(note.dir, note, counter_n)
+			time_left = note.t - t - 0.03
+		if id != "" and host.player_pack.moves.has(id):
+			var mv = host.player_pack.moves[id]
+			var reach = float(mv.get("reach", -1.0))
+			if reach < 0.0:
+				reach = float(host.cfg.get("p_reach", {}).get(dir if dir != "" else str(mv.get("dir", "")), -1.0))
+			var front = float(host.cfg.get("e_front", -1.0))
+			if reach >= 0.0 and front >= 0.0:              # no boxes to go by: stay where you are
+				var gap = host.enemy_stand.x - host.player.position.x
+				want = gap - max(reach + front - ENGAGE_OVERLAP, 1.0)
+				rate = 22.0
+	var h = host.player_pack.height if host.player_pack.height > 0.0 else 160.0
+	if time_left > -1.0 and abs(want - engage) > h * 0.25:
+		# a long way to go: cover it evenly until the note (the walk / dash animation follows from the movement)
+		var speed = abs(want - engage) / clamp(time_left, 0.12, 0.7)
+		engage = move_toward(engage, want, speed * delta)
+	else:
+		engage = lerp(engage, want, min(1.0, rate * delta))
+	var w = host.get_viewport_rect().size.x
+	host.player.position.x = clamp(host.player.position.x + engage, host.arena.position.x + w * 0.05, host.arena.end.x - w * 0.05)
+
+
+# every other phrase of a counter, the enemy tries to get away: it backs off at a walk, and you come after it
+func _retreat(t, delta):
+	if host.broken or host.holding != null or t < host.hit_until or not host.judge.in_counter(host.input_i):
+		return
+	if host.judge.phrase_of(host.input_i) % 2 == 0:
+		return
+	var step = min(max(host.choreo.walk_speed * 2.0, _enemy_h() * 0.35) * delta, max(ground_max() - drive_to, 0.0))
+	if step > 0.0:
+		drive_from += step
+		drive_to += step
+		host.stagger_until = min(host.stagger_until, t)          # it walks, rather than standing dazed
+
+
+var shift_weight = 1.0        # 0 while you counter (you are the one advancing then)
+
+
+func chain_shift(T):
+	if not host.spacing:
+		return 0.0
+	var list = host.attacks
+	var lo = 0
+	var hi = list.size()
+	while lo < hi:                       # the first attack after T
+		var mid = (lo + hi) / 2
+		if list[mid].t <= T:
+			lo = mid + 1
+		else:
+			hi = mid
+	var i = lo - 1
+	if i < 0:
+		return 0.0
+	var step = _enemy_h() * CHAIN_STEP
+	var here = _chain_pos(i) * step
+	if lo < list.size() and list[lo].t - list[i].t <= CHAIN_GAP:
+		var lead = min(0.2, list[lo].t - list[i].t)
+		return lerp(here, _chain_pos(lo) * step, smoothstep(0.0, 1.0, (T - (list[lo].t - lead)) / lead))
+	return here * (1.0 - smoothstep(0.0, 1.0, (T - list[i].t - 0.25) / 0.6))
+
+
+func _chain_pos(i):
+	var k = 0
+	while k < CHAIN_MAX and i - k > 0 and host.attacks[i - k].t - host.attacks[i - k - 1].t <= CHAIN_GAP:
+		k += 1
+	return k
+
+
+# the shift as applied: never past your own wall
+func spread_at(T):
+	return min(chain_shift(T) * shift_weight, max(drive_at(T) - ground_min(), 0.0))
+
+
+# "strike" trails: one copy per coming attack, in the pose and at the spot where it will have to be met; the next one brightest
+const STRIKE_ALPHA = [0.9, 0.5, 0.32, 0.22]
+const STRIKE_AHEAD = 1.6
+
+
+func _strike_samples(t):
+	var out = []
+	var tune = host.ghost_tune
+	if not host.cfg.has("phrased"):
+		host.cfg["phrased"] = PhraseKit.any_style(host.attacks)
+	for i in range(max(host.input_i - 1, 0), host.attacks.size()):
+		var a = host.attacks[i]
+		var ta = FightKit.anim_time(a, host.cfg)
+		if ta > t + STRIKE_AHEAD or out.size() >= STRIKE_ALPHA.size():
+			break
+		if ta < t - 0.02 or i < host.input_i:
+			continue
+		var p = GhostKit._pose(GhostKit.window(host.attacks, ta, host.cfg, tune), ta, host.cfg, host.choreo, host.enemy_pack)
+		var col = FightKit.attack_color(a)
+		col.a = STRIKE_ALPHA[out.size()] * FightKit.flicker(t, a)
+		var frame = a.ghost if float(a.get("delay_chart", 0.0)) > 0.0 else p.frame
+		out.append({"T": ta, "frame": frame, "dx": p.mo.enemy, "dy": p.mo.lift, "color": col, "strike": true})
+	out.invert()                       # later sprites draw on top: the next strike last
+	return out
+
+
 # the ghost trail (ghost_kit.gd): copies of the enemy at where it WILL be and in the frame it WILL show, faint while it moves around, clearer
 # as an attack nears. Hidden while the enemy is reacting to a hit or broken.
 func _update_trail(t):
-	var show = not (host.broken or t < host.hit_until or t < host.stagger_until or host.judge.in_counter(host.input_i))
-	var samples = GhostKit.samples(host.attacks, t, host.cfg, host.choreo, host.enemy_pack, host.ghost_tune) if show else []
-	samples = _thin_trail(samples, t)
+	var countering = host.judge.in_counter(host.input_i)
+	var show = not (host.broken or t < host.hit_until or t < host.stagger_until or countering)
+	if countering and host.counter_ghosts:          # the enemy is reeling most of the time then: show them regardless
+		show = not host.broken
+	var samples = []
+	if show and host.trail_mode == "strike":
+		samples = _strike_samples(t)
+	elif show and host.trail_mode == "full":
+		samples = _thin_trail(GhostKit.samples(host.attacks, t, host.cfg, host.choreo, host.enemy_pack, host.ghost_tune), t)
+		for s in samples:                  # the frame to press on stands out; wind-up and recovery copies are dimmed
+			if s.get("strike", false):
+				s.color.a = min(1.0, max(s.color.a * 1.5, 0.55))
+			else:
+				s.color.a *= host.trail_other
 	for k in range(trail.size()):
 		var g = trail[k]
 		if k >= samples.size():
@@ -441,7 +638,59 @@ func _update_trail(t):
 		if tex == null:
 			g.visible = false
 			continue
-		_show_ghost(g, tex, s.color, Vector2(host.enemy_home.x - s.dx - followed(s.T) + drive_at(s.T) + push_at("enemy", s.T) + director_at(s.T).get("enemy", Vector2()).x, host.enemy_home.y - s.dy + director_at(s.T).get("enemy", Vector2()).y))
+		_show_ghost(g, tex, s.color, Vector2(host.enemy_home.x - s.dx - followed(s.T) - spread_at(s.T) + drive_at(s.T) + push_at("enemy", s.T) + director_at(s.T).get("enemy", Vector2()).x, host.enemy_home.y - s.dy + director_at(s.T).get("enemy", Vector2()).y))
+
+
+# two blows in quick succession are hard to read: while the first comes in, the SECOND already stands there, bright
+const FOLLOW_GAP = 0.5        # seconds between two blows that counts as quick
+const WARN_AHEAD = 0.45       # the warning appears this long before the first
+var warn_ghost = null
+
+
+func _quick_pair(t):
+	for i in range(max(host.input_i - 1, 0), host.attacks.size() - 1):
+		var a = host.attacks[i]
+		if a.t - WARN_AHEAD > t:
+			break
+		var b = host.attacks[i + 1]
+		if b.t - a.t <= FOLLOW_GAP and t < b.t - 0.02 and host.input_i <= i + 1 and not host.is_fake(a) and not host.is_fake(b):
+			return i + 1
+	return -1
+
+
+func _update_warning(t):
+	var i = -1
+	if host.warn_follow and not (host.broken or host.ended or (host.judge.in_counter(host.input_i) and not host.counter_ghosts)):
+		i = _quick_pair(t)
+	if i < 0:
+		if warn_ghost:
+			warn_ghost.visible = false
+		return
+	if warn_ghost == null:
+		warn_ghost = Sprite.new()
+		var like = trail[0]
+		warn_ghost.centered = like.centered
+		warn_ghost.offset = like.offset
+		warn_ghost.flip_h = like.flip_h
+		warn_ghost.scale = like.scale
+		warn_ghost.z_index = like.z_index
+		warn_ghost.material = like.material.duplicate()
+		like.get_parent().add_child(warn_ghost)
+	var b = host.attacks[i]
+	var ta = FightKit.anim_time(b, host.cfg)
+	if not host.cfg.has("phrased"):
+		host.cfg["phrased"] = PhraseKit.any_style(host.attacks)
+	var p = GhostKit._pose(GhostKit.window(host.attacks, ta, host.cfg, host.ghost_tune), ta, host.cfg, host.choreo, host.enemy_pack)
+	var tex = host.e_tex.get(p.frame)
+	if tex == null:
+		warn_ghost.visible = false
+		return
+	warn_ghost.offset = host.enemy.offset
+	warn_ghost.flip_h = host.enemy.flip_h
+	var col = FightKit.attack_color(b).lightened(0.35)
+	col.a = 0.85 + 0.15 * sin(t * 30.0)
+	var x = host.enemy_home.x - p.mo.enemy - followed(ta) - spread_at(ta) + drive_at(ta) + push_at("enemy", ta)
+	_show_ghost(warn_ghost, tex, col, Vector2(x, host.enemy_home.y - p.mo.lift))
 
 
 func _show_ghost(g, texture, color, pos):
@@ -494,6 +743,19 @@ func set_player(pose, hold, t):
 	player_held_until = 0.0
 
 
+# how long a parry's swing stays up: long enough to see its whole animation (from the strike on)
+const SWING_MIN = 0.22
+const SWING_MAX = 0.5
+
+
+func swing_time(pose):
+	var pack = host.player_pack
+	var anim = pack.role_anim(pose) if pack.has_role(pose) else ""
+	if anim == "":
+		return SWING_MIN
+	return clamp(pack.anim_length(anim) - pack.anim_skip(anim) - host.PLAYER_REC_TIME, SWING_MIN, SWING_MAX)
+
+
 # Answer note `idx` with an attack. False when the player has none for its direction.
 func play_attack(idx, t):
 	var note = host.attacks[idx]
@@ -511,6 +773,7 @@ func play_attack(idx, t):
 	if idx + 1 < host.attacks.size():
 		hold = min(hold, max(host.attacks[idx + 1].t - t, 0.18))
 	set_player("atk:" + id, hold, t)
+	attack_id = id
 	counter_n += 1
 	attack_idx = idx
 	attack_frames = frames
@@ -547,12 +810,68 @@ func _attack_frame(t):
 # what a fighter shows when it is neither attacking nor reacting: its stance / walk / run animation (ChoreoKit.footwork), else
 # the idle frames (the player's idle is offset in time so the two fighters do not bob together)
 func _neutral_tex(pack, tex, cfg, t, is_player):
-	var fw = ChoreoKit.footwork(pack, host.motion, t, host.choreo, is_player)
+	var gait = _gait(pack, t, is_player)
+	if gait != "" and tex.has(gait):
+		return tex[gait]
+	# standing: the stance (never a walk or run that goes nowhere)
+	var fw = ChoreoKit.footwork(pack, {"v": 0.0, "peak": 0.0, "c": 0.0}, t, host.choreo, is_player)
 	if not fw.empty():
 		var fid = pack.anim_frame(fw.id, fw.t)
 		if tex.has(fid):
 			return tex[fid]
 	return tex[FightKit.idle_key(t + (0.4 if is_player else 0.0), cfg)]
+
+
+# ---- walking and running follow what is really ON SCREEN ------------------------------------------------
+# Pushes, ground won or lost and dodges all move the fighters, so the animation is chosen from how fast each one is actually
+# moving, and its cycle advances with the ground covered.
+const GAITS = {
+	"walk_toward": ["walk_fwd", "run", "dash_in"],
+	"run_toward": ["run", "dash_in", "walk_fwd", "jump"],
+	"walk_away": ["walk_back", "dash_back", "run_back"],
+	"run_away": ["dash_back", "run_back", "walk_back", "jump"],
+}
+const GAIT_HOLD = 0.12       # a gait is kept at least this long, so it does not flicker
+var gait_state = [{"x": null, "v": 0.0, "kind": "", "since": -9.0, "dist": 0.0}, {"x": null, "v": 0.0, "kind": "", "since": -9.0, "dist": 0.0}]
+
+
+func track_gaits(t, delta):
+	var xs = [host.enemy_stand.x, host.player.position.x]
+	for i in range(2):
+		var g = gait_state[i]
+		if g.x != null and delta > 0.0:
+			var dx = xs[i] - g.x
+			g.v = lerp(g.v, dx / delta, 0.35)
+			g.dist += abs(dx)
+		g.x = xs[i]
+		var speed = abs(g.v)
+		var kind = ""
+		if speed >= host.choreo.walk_speed:
+			var toward = g.v < 0.0 if i == 0 else g.v > 0.0
+			kind = ("run_" if speed >= host.choreo.run_speed else "walk_") + ("toward" if toward else "away")
+		if kind != g.kind and t - g.since >= GAIT_HOLD:
+			g.kind = kind
+			g.since = t
+			g.dist = 0.0
+
+
+# the frame of the walk / run for this fighter now, "" when standing (or it has no animation for it)
+func _gait(pack, t, is_player):
+	var g = gait_state[1 if is_player else 0]
+	if g.kind == "" or not host.choreo.footwork:
+		return ""
+	for role in GAITS[g.kind]:
+		var id = pack.role_anim(role)
+		if id == "":
+			continue
+		var length = pack.anim_length(id)
+		if length <= 0.0:
+			continue
+		var h = pack.height if pack.height > 0.0 else 160.0
+		var stride = h * (host.choreo.run_stride if g.kind.begins_with("run") else host.choreo.stride)
+		var u = fposmod(g.dist / max(stride * host.choreo.stride_scale, 8.0), 1.0)
+		return pack.anim_frame(id, u * length)
+	return ""
 
 
 # Afterimages behind a fighter that moves fast. `spawn` false (a frozen hitstop frame) only lets the old copies fade.
@@ -564,7 +883,7 @@ func update_trails(spawn):
 	if enemy_trail == null:
 		enemy_trail = _make_trail(host.enemy, Color(1.0, 0.62, 0.5))
 		player_trail = _make_trail(host.player, Color(0.6, 0.8, 1.0))
-	var v = abs(host.motion.get("v", 0.0)) if spawn else 0.0
+	var v = abs(host.motion.get("v", 0.0)) if spawn and host.trail_mode == "full" else 0.0
 	var share = host.choreo.player_share
 	enemy_trail.follow(host.enemy, v * (1.0 - share), host.choreo)
 	player_trail.follow(host.player, v * share, host.choreo)

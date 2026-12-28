@@ -123,12 +123,19 @@ func load_from(json_path) -> bool:
 			if list.size() >= 2:
 				combos[str(cname)] = {"moves": list, "span": float(list[list.size() - 1]["at"])}
 	var frames = data.get("frames", {})
-	for id in frames:
-		var tex = _load_texture(base_dir + "/" + frames[id])
-		if tex == null:
-			missing.append(frames[id])
-		else:
-			textures[id] = tex
+	var stamp = _stamp(json_path)
+	var kept = _kept(json_path, stamp)
+	if kept != null:
+		textures = kept.duplicate()                 # the same pictures; everything else is read afresh
+	else:
+		for id in frames:
+			var tex = _load_texture(base_dir + "/" + frames[id])
+			if tex == null:
+				missing.append(frames[id])
+			else:
+				textures[id] = tex
+		if missing.empty():
+			_keep(json_path, stamp)
 	if missing.size() > 0:
 		push_warning("CharacterPack: %s: %d frame file(s) could not be loaded, first: %s" % [name, missing.size(), missing[0]])
 	_read_v2()
@@ -173,6 +180,39 @@ func muzzle_for(face):
 # every frame is `canvas` pixels wide (the package's own number, so it never depends on a texture having loaded)
 func _frame_width():
 	return canvas.x
+
+
+# ---- kept loaded between fights (Settings) -------------------------------------------------------------
+const KEPT_FIGHTERS = 3          # the most recently used; older ones are let go
+
+
+# changes whenever the fighter is rebuilt
+func _stamp(json_path):
+	var f = File.new()
+	return "%d %s" % [f.get_modified_time(json_path), f.get_md5(json_path)]
+
+
+func _kept(json_path, stamp):
+	if not GameSettings.get_keep_loaded() or not _holder().has_meta("fighter_textures"):
+		return null
+	for entry in _holder().get_meta("fighter_textures"):
+		if entry.path == json_path and entry.stamp == stamp:
+			return entry.textures
+	return null
+
+
+func _keep(json_path, stamp):
+	if not GameSettings.get_keep_loaded() or json_path.begins_with("user://preview/"):
+		return                                       # the Mapper's scratch builds change all the time
+	var list = []
+	if _holder().has_meta("fighter_textures"):
+		for entry in _holder().get_meta("fighter_textures"):
+			if entry.path != json_path:
+				list.append(entry)
+	list.append({"path": json_path, "stamp": stamp, "textures": textures.duplicate()})
+	while list.size() > KEPT_FIGHTERS:
+		list.pop_front()
+	_holder().set_meta("fighter_textures", list)
 
 
 func _load_texture(p):
@@ -499,3 +539,8 @@ func projectile_offset(proj, face):
 # a projectile's description (see pack.projectiles), or null
 func projectile(id):
 	return projectiles.get(id, null)
+
+
+# the window: it is freed (and the pictures with it) before the renderer shuts down, which the Engine singleton is not
+static func _holder():
+	return Engine.get_main_loop().root

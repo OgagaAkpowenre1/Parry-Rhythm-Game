@@ -4,66 +4,163 @@
 
 [node name="SettingsDialog" type="WindowDialog"]
 margin_right = 460.0
-margin_bottom = 590.0
+margin_bottom = 620.0
 popup_exclusive = true
 window_title = "Settings"
 script = ExtResource( 1 )
 
-[node name="Margin" type="MarginContainer" parent="."]
+[node name="Scroll" type="ScrollContainer" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
+scroll_horizontal_enabled = false
+
+[node name="Margin" type="MarginContainer" parent="Scroll"]
+size_flags_horizontal = 3
 custom_constants/margin_left = 16
 custom_constants/margin_right = 16
 custom_constants/margin_top = 16
 custom_constants/margin_bottom = 16
 
-[node name="Box" type="VBoxContainer" parent="Margin"]
+[node name="Box" type="VBoxContainer" parent="Scroll/Margin"]
 custom_constants/separation = 10
 
-[node name="RingLabel" type="Label" parent="Margin/Box"]
+[node name="RingLabel" type="Label" parent="Scroll/Margin/Box"]
 text = "Timing ring"
 
-[node name="Ring" type="OptionButton" parent="Margin/Box"]
+[node name="Ring" type="OptionButton" parent="Scroll/Margin/Box"]
 
-[node name="Info" type="Label" parent="Margin/Box"]
+[node name="Info" type="Label" parent="Scroll/Margin/Box"]
 rect_min_size = Vector2( 0, 34 )
 autowrap = true
 
-[node name="Markers" type="CheckBox" parent="Margin/Box"]
+[node name="Markers" type="CheckBox" parent="Scroll/Margin/Box"]
 text = "Direction arrows and attack markers"
 
-[node name="SongFx" type="CheckBox" parent="Margin/Box"]
+[node name="SongFx" type="CheckBox" parent="Scroll/Margin/Box"]
 text = "Auras and song effects"
 
-[node name="Flashes" type="CheckBox" parent="Margin/Box"]
+[node name="Flashes" type="CheckBox" parent="Scroll/Margin/Box"]
 text = "Screen flashes and shake"
 
-[node name="CounterOnly" type="CheckBox" parent="Margin/Box"]
+[node name="CounterOnly" type="CheckBox" parent="Scroll/Margin/Box"]
 text = "Enemy only flinches during your counters"
 
-[node name="Pinning" type="CheckBox" parent="Margin/Box"]
+[node name="Pinning" type="CheckBox" parent="Scroll/Margin/Box"]
 text = "Cornering: pinned enemies stay, timing costs ground"
 
-[node name="Sep" type="HSeparator" parent="Margin/Box"]
+[node name="Drain" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Enemy rhythm can be drained (off: play the whole song)"
 
-[node name="Cues" type="CheckBox" parent="Margin/Box"]
-text = "Cue sounds (F5 in a fight)"
+[node name="TrailRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
 
-[node name="CountIn" type="CheckBox" parent="Margin/Box"]
-text = "Counting ticks before each hit"
+[node name="Label" type="Label" parent="Scroll/Margin/Box/TrailRow"]
+text = "Ghost copies"
 
-[node name="Beats" type="CheckBox" parent="Margin/Box"]
-text = "Sounds on the hit, holds and delays"
+[node name="Trail" type="OptionButton" parent="Scroll/Margin/Box/TrailRow"]
+size_flags_horizontal = 3
 
-[node name="VolumeRow" type="HBoxContainer" parent="Margin/Box"]
+[node name="OtherRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
 
-[node name="Label" type="Label" parent="Margin/Box/VolumeRow"]
-text = "Cue volume"
+[node name="Label" type="Label" parent="Scroll/Margin/Box/OtherRow"]
+text = "Wind-up / recovery copies"
 
-[node name="Volume" type="HSlider" parent="Margin/Box/VolumeRow"]
+[node name="Other" type="HSlider" parent="Scroll/Margin/Box/OtherRow"]
 size_flags_horizontal = 3
 size_flags_vertical = 4
 step = 5.0
 
-[node name="Score" type="Label" parent="Margin/Box"]
+[node name="Endless" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Counters last until you slip (off: one phrase)"
+
+[node name="CounterGhosts" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Show ghost copies during counters"
+
+[node name="KeepLoaded" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Keep fighters loaded between fights (uses more memory)"
+
+[node name="Warn" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Warn of quick follow-up attacks"
+
+[node name="Spacing" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Space out chained attacks"
+
+[node name="StageRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
+
+[node name="Label" type="Label" parent="Scroll/Margin/Box/StageRow"]
+text = "Stage width"
+
+[node name="Stage" type="HSlider" parent="Scroll/Margin/Box/StageRow"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 1.0
+max_value = 3.0
+step = 0.25
+value = 2.0
+
+[node name="Value" type="Label" parent="Scroll/Margin/Box/StageRow"]
+
+[node name="PushRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
+
+[node name="Label" type="Label" parent="Scroll/Margin/Box/PushRow"]
+text = "Counter push"
+
+[node name="Push" type="HSlider" parent="Scroll/Margin/Box/PushRow"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+max_value = 150.0
+step = 5.0
+value = 70.0
+
+[node name="Value" type="Label" parent="Scroll/Margin/Box/PushRow"]
+
+[node name="WindupRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
+
+[node name="WindupOn" type="CheckBox" parent="Scroll/Margin/Box/WindupRow"]
+text = "Same wind-up for every attack"
+
+[node name="Windup" type="HSlider" parent="Scroll/Margin/Box/WindupRow"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+min_value = 0.2
+max_value = 0.6
+step = 0.05
+value = 0.35
+
+[node name="Value" type="Label" parent="Scroll/Margin/Box/WindupRow"]
+
+[node name="BonusRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
+
+[node name="CustomOn" type="CheckBox" parent="Scroll/Margin/Box/BonusRow"]
+text = "My own score bonus"
+
+[node name="Custom" type="SpinBox" parent="Scroll/Margin/Box/BonusRow"]
+size_flags_horizontal = 3
+min_value = 0.5
+max_value = 3.0
+step = 0.05
+value = 1.0
+prefix = "x"
+
+[node name="Sep" type="HSeparator" parent="Scroll/Margin/Box"]
+
+[node name="Cues" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Cue sounds (F5 in a fight)"
+
+[node name="CountIn" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Counting ticks before each hit"
+
+[node name="Beats" type="CheckBox" parent="Scroll/Margin/Box"]
+text = "Sounds on the hit, holds and delays"
+
+[node name="VolumeRow" type="HBoxContainer" parent="Scroll/Margin/Box"]
+
+[node name="Label" type="Label" parent="Scroll/Margin/Box/VolumeRow"]
+text = "Cue volume"
+
+[node name="Volume" type="HSlider" parent="Scroll/Margin/Box/VolumeRow"]
+size_flags_horizontal = 3
+size_flags_vertical = 4
+step = 5.0
+
+[node name="Score" type="Label" parent="Scroll/Margin/Box"]
 

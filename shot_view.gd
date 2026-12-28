@@ -42,6 +42,9 @@ func _sprite(proj, item, pos):
 	s.region_enabled = false
 	s.offset = pack.projectile_offset(proj, "left")
 	s.position = pos
+	var size = float(item.get("size", 1.0))
+	s.scale = Vector2(size, size)                   # about its origin: offset scales with it
+	s.modulate = Color(1, 1, 1, clamp(float(item.get("opacity", 1.0)), 0.0, 1.0))
 	s.rotation = item.rot
 	s.z_index = -1 if item.behind else 3
 	s.visible = true
@@ -65,12 +68,13 @@ func _stretch(proj, item):
 	if length < 1.0:
 		return
 	var dir = (item.pos - item.p0) / length
-	var pitch = max(proj.canvas.x, 1.0)
+	var size = float(item.get("size", 1.0))
+	var pitch = max(proj.canvas.x * size, 1.0)
 	for k in range(int(min(ceil(length / pitch), MAX_TILES))):
 		var s = _sprite(proj, item, item.p0 + dir * (k * pitch))
 		var rem = length - k * pitch
 		if rem < pitch and s.texture != null:
-			var px = max(1.0, floor(rem))
+			var px = max(1.0, min(floor(rem / size + proj.anchor.x), s.texture.get_width()))
 			s.region_enabled = true
 			s.region_rect = Rect2(0, 0, px, s.texture.get_height())
 			if s.flip_h:
