@@ -106,3 +106,9 @@ The mapper asks before a build over 400 MB in memory (BIG_BUILD_MB). Settings "K
 Mapper attack panel "Effects": action, frames, the attack frame it appears on, place, size, speed, opacity, times, behind, follow; several per
 attack (attack_fx.gd; rebuild). Counters show the move's wind-up in the last 0.08-0.22 s before the note. The player can no longer end up
 level with or past the enemy. Fight menu: songs, with their maps listed under them.
+
+## Nested sequences, rotation, lines, footwork, video (untested by eye; video loop not run)
+Sequences can use sequences. Effects and pieces: angle, spin, "place by the drawing's middle". Effects due at once keep their spacing; "extra wait".
+Effect suggestions from Explod controllers (rescan the .def). Jumps: "on the ground from frame". Song event "lines" has six styles.
+Settings: your footwork (default 40%), dodge distance (70%); perfect parries win a little ground (PERFECT_GROUND).
+Fight menu "Render a video of it": frames, cues.wav and make_video.bat in user://video (ffmpeg needed).

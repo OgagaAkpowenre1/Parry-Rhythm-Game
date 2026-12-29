@@ -11,6 +11,7 @@ var dur_spin
 var power_spin
 var target_opt
 var art_opt
+var style_opt
 var text_edit
 var kiai_check
 var note
@@ -55,6 +56,10 @@ func _init():
 	_field(grid, "Aura on", target_opt)
 	art_opt = OptionButton.new()
 	_field(grid, "Aura art", art_opt)
+	style_opt = OptionButton.new()
+	for n in SongFx.LINE_STYLES:
+		style_opt.add_item(n)
+	_field(grid, "Line style", style_opt)
 	text_edit = LineEdit.new()
 	text_edit.rect_min_size = Vector2(160, 0)
 	_field(grid, "Words", text_edit)
@@ -129,6 +134,7 @@ func _on_type(i):
 	target_opt.disabled = type != "aura"
 	art_opt.disabled = type != "aura"
 	text_edit.editable = type == "text"
+	style_opt.disabled = type != "lines"
 	_on_target(target_opt.selected)
 
 
@@ -154,6 +160,8 @@ func _read(t):
 			e["art"] = art_opt.get_item_text(art_opt.selected)
 	if e.type == "text":
 		e["text"] = text_edit.text
+	if e.type == "lines":
+		e["style"] = SongFx.LINE_STYLES[style_opt.selected]
 	return e
 
 
@@ -203,6 +211,7 @@ func _on_select(i):
 		if art_opt.get_item_text(k) == str(e.get("art", "none")):
 			art_opt.select(k)
 	text_edit.text = str(e.get("text", ""))
+	style_opt.select(int(max(SongFx.LINE_STYLES.find(str(e.get("style", "impact"))), 0)))
 
 
 func _on_kiai(on):

@@ -134,10 +134,43 @@ class Overlay extends Node2D:
 	var state = null
 	var t = 0.0
 
+	# the other kinds of lines: rushing sideways, falling, slanting, bursting outward, or a few big cuts
+	func _streaks(style, col):
+		var centre = size * 0.5
+		if style == "burst":
+			for i in range(36):
+				var dir = Vector2(cos(TAU * i / 36.0), sin(TAU * i / 36.0))
+				var from = fmod(t * 1.8 + abs(sin(i * 12.9)), 1.0) * size.x * 0.5
+				draw_line(centre + dir * from, centre + dir * (from + 110.0), col, 4.0)
+			return
+		if style == "slashes":
+			var step = int(t * 8.0)
+			for i in range(3):
+				var mid = centre + Vector2(sin(step * 7.1 + i * 2.3) * size.x * 0.25, cos(step * 3.7 + i * 4.1) * size.y * 0.25)
+				var d = Vector2(1, 0).rotated(sin(step * 5.3 + i) * 1.2) * size.x * 0.35
+				var side = d.normalized().tangent() * 9.0
+				draw_colored_polygon(PoolVector2Array([mid - d, mid + side, mid + d, mid - side]), col)
+			return
+		var along = Vector2(1, 0)
+		if style == "falling":
+			along = Vector2(0, 1)
+		elif style == "diagonal":
+			along = Vector2(1, 1).normalized()
+		var across = along.tangent()
+		var reach = size.length()
+		for i in range(46):
+			var lane = (fmod(abs(sin(i * 78.233)) * 43758.5, 1.0) - 0.5) * reach
+			var run = fmod(t * (2.2 + fmod(i * 0.37, 1.0)) + fmod(i * 0.618, 1.0), 1.0)
+			var length = reach * (0.08 + 0.14 * fmod(i * 0.77, 1.0))
+			var head = centre + across * lane + along * (run * (reach + length) - reach * 0.5)
+			draw_line(head - along * length, head, col, 2.0 + fmod(i * 1.3, 3.0))
+
 	func _draw():
 		if state == null:
 			return
-		if state.lines.a > 0.0:
+		if state.lines.a > 0.0 and state.get("lines_style", "impact") != "impact":
+			_streaks(state.get("lines_style", "impact"), state.lines)
+		elif state.lines.a > 0.0:
 			var centre = size * 0.5
 			var reach = size.length()
 			var step = int(t * 24.0)

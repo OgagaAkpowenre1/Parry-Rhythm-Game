@@ -28,6 +28,9 @@ const FIELDS = [
 	["hold_loop_to", "Hold: loop up to frame (0 = freeze)", null, 0],
 	["size", "Size (1 = as drawn)", null, 1.0],
 	["opacity", "Opacity (1 = solid)", null, 1.0],
+	["angle", "Rotate (degrees)", null, 0.0],
+	["spin", "Spin (degrees per second)", null, 0.0],
+	["center", "Place by the drawing's middle", null, false],
 ]
 const SKY = 420.0             # how high "above" is
 const ARC_H = 160.0
@@ -261,6 +264,8 @@ static func draws(pieces, c, t):
 			st["anim"] = hit.anim
 			st["behind"] = str(opt(hit, "layer")) == "behind"
 			st["main"] = true
+			st["angle"] = float(opt(hit, "angle")) + float(opt(hit, "spin")) * float(st.e) / speed_of(hit)
+			st["center"] = bool(opt(hit, "center"))
 			st["size"] = size_of(hit)
 			st["opacity"] = float(opt(hit, "opacity"))
 			out.append(st)
@@ -292,7 +297,7 @@ static func draws(pieces, c, t):
 				start = c.t_hit
 			start += float(opt(p, "offset")) + i * float(opt(p, "delay"))
 			var shift = Vector2((i - (m - 1) * 0.5) * float(opt(p, "spacing")), 0)
-			var item = {"anim": p.anim, "e": (t - start) * speed_of(p), "rot": 0.0, "size": size_of(p), "opacity": float(opt(p, "opacity")), "behind": str(opt(p, "layer")) == "behind"}
+			var item = {"anim": p.anim, "e": (t - start) * speed_of(p), "rot": 0.0, "size": size_of(p), "opacity": float(opt(p, "opacity")), "angle": float(opt(p, "angle")) + float(opt(p, "spin")) * max(t - start, 0.0), "center": bool(opt(p, "center")), "behind": str(opt(p, "layer")) == "behind"}
 			if how == "follow":
 				if main == null:
 					continue

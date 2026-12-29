@@ -25,6 +25,8 @@ onready var custom_on = $Scroll/Margin/Box/BonusRow/CustomOn
 onready var custom = $Scroll/Margin/Box/BonusRow/Custom
 onready var endless = $Scroll/Margin/Box/Endless
 onready var counter_ghosts = $Scroll/Margin/Box/CounterGhosts
+onready var footwork = $Scroll/Margin/Box/FootRow/Foot
+onready var dodge_share = $Scroll/Margin/Box/DodgeRow/Dodge
 onready var keep = $Scroll/Margin/Box/KeepLoaded
 onready var warn = $Scroll/Margin/Box/Warn
 onready var drain = $Scroll/Margin/Box/Drain
@@ -88,7 +90,7 @@ func _ready():
 	trail.connect("item_selected", self, "_on_changed")
 	other.connect("value_changed", self, "_on_changed")
 	stage.connect("value_changed", self, "_on_changed")
-	for slider in [push, windup, custom]:
+	for slider in [footwork, dodge_share, push, windup, custom]:
 		slider.connect("value_changed", self, "_on_changed")
 	connect("about_to_show", self, "_load")
 
@@ -108,6 +110,8 @@ func _load():
 	custom.value = float(GameSettings.get_value("score", "custom", 1.0))
 	endless.pressed = GameSettings.get_endless_counter()
 	counter_ghosts.pressed = GameSettings.get_counter_ghosts()
+	footwork.value = GameSettings.get_footwork() * 100.0
+	dodge_share.value = GameSettings.get_dodge_share() * 100.0
 	keep.pressed = GameSettings.get_keep_loaded()
 	warn.pressed = GameSettings.get_warn_follow()
 	drain.pressed = GameSettings.get_drain()
@@ -139,6 +143,8 @@ func _on_changed(_v):
 	GameSettings.set_value("score", "custom", custom.value)
 	GameSettings.set_value("fight", "endless_counter", endless.pressed)
 	GameSettings.set_value("trail", "during_counters", counter_ghosts.pressed)
+	GameSettings.set_value("fight", "footwork", footwork.value / 100.0)
+	GameSettings.set_value("fight", "dodge_share", dodge_share.value / 100.0)
 	GameSettings.set_value("fight", "keep_loaded", keep.pressed)
 	if not keep.pressed:
 		GameSettings.forget_loaded()

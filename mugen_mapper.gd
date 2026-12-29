@@ -85,6 +85,8 @@ var fx_list
 var fx_spins = {}
 var fx_behind
 var fx_follow
+var fx_center
+var ground_spin
 var fx_place
 var _fx_loading = false
 var chan_row
@@ -432,6 +434,13 @@ func _build_ui():
 	leap_view = LeapView.new()
 	leap_view.visible = false
 	atk_box.add_child(leap_view)
+	atk_box.add_child(_label("On the ground from frame (-1 = at the end; needs the landing to come down):", true))
+	ground_spin = SpinBox.new()
+	ground_spin.min_value = -1
+	ground_spin.max_value = 999
+	ground_spin.value = -1
+	ground_spin.connect("value_changed", self, "_on_ground_changed")
+	atk_box.add_child(ground_spin)
 	_fold(atk_box, leap_start, atk_box.get_child_count(), "Leap (jump) settings")
 	_build_effect_controls()
 	atk_box.add_child(_label("While a HOLD note lasts, the attack's strike frames:", true))
@@ -615,12 +624,14 @@ func _build_ui():
 	grid.columns = 2
 	lift_box.add_child(grid)
 	for item in [["lift", "Peak height"], ["lift_take", "Leaves the ground at frame"], ["lift_apex", "Highest at frame"],
-			["lift_from", "Landing starts at frame"], ["lift_land", "Height when landing starts"]]:
+			["lift_from", "Landing starts at frame"], ["lift_land", "Height when landing starts"], ["lift_ground", "On the ground from frame (-1 = end)"]]:
 		var l = Label.new()
 		l.text = item[1]
 		grid.add_child(l)
 		var sp = SpinBox.new()
 		sp.max_value = 2000
+		if item[0] == "lift_ground":
+			sp.min_value = -1
 		sp.connect("value_changed", self, "_on_lift_changed")
 		grid.add_child(sp)
 		lift_spins[item[0]] = sp
@@ -1045,6 +1056,8 @@ func _load_extras():
 	if cur_action == null:
 		return
 	_setting = true
+	var ge = Builder.attack_entry(mapping, cur_id)
+	ground_spin.value = int(ge.get("air_ground", -1)) if ge != null else -1
 	var n = cur_action.frames.size()
 	for sp in [from_spin, to_spin, cfrom_spin, cto_spin, fire_spin]:
 		sp.min_value = 0
@@ -1735,14 +1748,14 @@ func _load_lift():
 			if found == null and r != null and str(r["action"]) == str(cur_id) and r.has("lift"):
 				found = r
 	var last = max((cur_action.frames.size() - 1) if cur_action != null else 0, 0)
-	var v = {"lift": 0, "lift_take": 0, "lift_apex": int(last * 0.4), "lift_from": int(ceil(last * 0.7)), "lift_land": 0}
+	var v = {"lift": 0, "lift_take": 0, "lift_apex": int(last * 0.4), "lift_from": int(ceil(last * 0.7)), "lift_land": 0, "lift_ground": -1}
 	var down = true
 	if found != null:
 		for k in v:
 			v[k] = found.get(k, v[k])
 		down = bool(found.get("lift_down", true))
 		if not found.has("lift_take") and str(found.get("lift_shape", "jump")) == "held":
-			v = {"lift": found.lift, "lift_take": 0, "lift_apex": 0, "lift_from": last + 1, "lift_land": found.lift}
+			v = {"lift": found.lift, "lift_take": 0, "lift_apex": 0, "lift_from": last + 1, "lift_land": found.lift, "lift_ground": -1}
 			down = false
 	_setting_lift = true
 	for k in v:
@@ -2206,7 +2219,8 @@ func _on_strike_changed(_v = null):
 # ---- attack effects: pictures that appear on a frame of the attack ----------------------------------------
 const FX_FIELDS = [["action", "Effect action number", 0, 999999, 1, 0], ["from", "From frame", 0, 999, 1, 0], ["to", "To frame (-1 = last)", -1, 999, 1, -1],
 		["at", "Appears on attack frame", 0, 999, 1, 0], ["x", "Forward (px from the feet)", -2000, 2000, 1, 40], ["y", "Down (negative = up)", -2000, 2000, 1, -60],
-		["size", "Size", 0.05, 10, 0.05, 1], ["speed", "Speed", 0.05, 10, 0.05, 1], ["opacity", "Opacity", 0, 1, 0.05, 1], ["loops", "Times it plays", 1, 50, 1, 1]]
+		["size", "Size", 0.05, 10, 0.05, 1], ["speed", "Speed", 0.05, 10, 0.05, 1], ["opacity", "Opacity", 0, 1, 0.05, 1], ["loops", "Times it plays", 1, 50, 1, 1], ["delay", "Extra wait (s)", 0, 5, 0.01, 0],
+		["angle", "Rotate (degrees)", -360, 360, 1, 0], ["spin", "Spin (degrees per second)", -3600, 3600, 10, 0]]
 
 
 func _build_effect_controls():
@@ -2237,6 +2251,9 @@ func _build_effect_controls():
 	fx_follow.text = "Moves with the fighter"
 	atk_box.add_child(fx_follow)
 	atk_box.add_child(_button("Appears on the frame now on screen", "_on_fx_frame"))
+	fx_center = CheckBox.new()
+	fx_center.text = "Place by the drawing's middle"
+	atk_box.add_child(fx_center)
 	fx_place = CheckBox.new()
 	fx_place.text = "Click the preview to place it"
 	atk_box.add_child(fx_place)
@@ -2245,6 +2262,7 @@ func _build_effect_controls():
 	row.add_child(_button("Add", "_on_fx_add"))
 	row.add_child(_button("Change selected", "_on_fx_change"))
 	row.add_child(_button("Delete selected", "_on_fx_delete"))
+	atk_box.add_child(_button("Suggest from the fighter's files", "_on_fx_suggest"))
 	_fold(atk_box, start, atk_box.get_child_count(), "Effects (sparks, blasts)")
 
 
@@ -2269,10 +2287,11 @@ func _fx_refresh(select = -1):
 func _fx_read():
 	var ef = {}
 	for k in fx_spins:
-		ef[k] = fx_spins[k].value if k in ["size", "speed", "opacity"] else int(fx_spins[k].value)
+		ef[k] = fx_spins[k].value if k in ["size", "speed", "opacity", "delay", "angle", "spin"] else int(fx_spins[k].value)
 	ef["action"] = str(int(fx_spins["action"].value))
 	ef["behind"] = fx_behind.pressed
 	ef["follow"] = fx_follow.pressed
+	ef["center"] = fx_center.pressed
 	return ef
 
 
@@ -2320,12 +2339,39 @@ func _on_fx_delete():
 		_fx_refresh()
 
 
+# the effects the fighter's own state files start during this attack
+func _on_fx_suggest():
+	var e = _fx_entry()
+	if e == null:
+		_status("Assign this action as an attack first.", false)
+		return
+	if not src.hints.has("explods"):
+		_status("Press 'Scan .def for projectile hints' once more: the saved hints have no effects in them yet.", false)
+		return
+	var added = 0
+	for x in src.hints["explods"]:
+		if str(int(x["attack"])) != str(cur_id) or src.action(str(int(x["anim"]))) == null:
+			continue
+		if not e.has("effects"):
+			e["effects"] = []
+		var ef = {"action": str(int(x["anim"])), "from": 0, "to": -1, "at": int(max(int(x["elem"]) - 1, 0)), "x": int(x["x"]), "y": int(x["y"]),
+				"size": 1.0, "speed": 1.0, "opacity": 1.0, "loops": 1, "behind": false, "follow": false}
+		if not e["effects"].has(ef):
+			e["effects"].append(ef)
+			added += 1
+	if added > 0:
+		_changed()
+		_fx_refresh()
+	_status("Added %d effect(s) from the state files. Check their places." % added if added > 0 else "The state files name no effects for this action (many use shared MUGEN sparks, which are not in the fighter).", added > 0)
+
+
 func _on_fx_select(i):
 	var ef = _fx_entry()["effects"][i]
 	for k in fx_spins:
 		fx_spins[k].value = float(ef.get(k, fx_spins[k].value))
 	fx_behind.pressed = ef.get("behind", false)
 	fx_follow.pressed = ef.get("follow", false)
+	fx_center.pressed = ef.get("center", false)
 
 
 func _on_fx_frame():
@@ -2334,6 +2380,14 @@ func _on_fx_frame():
 
 func _on_chan(i):
 	chan_row.visible = i == 2
+
+
+func _on_ground_changed(v):
+	var e = Builder.attack_entry(mapping, cur_id) if cur_action != null else null
+	if _setting or e == null:
+		return
+	e["air_ground"] = int(v)
+	_changed()
 
 
 func _on_antic_changed(v):

@@ -17,6 +17,7 @@ const FINISH_GROUND = 0.7        # ground the finisher wins
 const COUNTER_KNOCK = 2.0        # jolt of a counter hit
 const FINISH_KNOCK = 3.0         # jolt of the finisher
 const LOSE_GROUND = 0.25         # ground you lose for a parry at the very edge of the timing window (perfect = 0)
+const PERFECT_GROUND = 0.12      # ground a perfect parry wins back
 const HIT_GROUND = 0.5           # how far a blow knocks you back; you stay there and the enemy comes after you
 const BARRAGE_NOTES = 4          # attacks a cornered enemy turns into dodge-only ones
 # =====================================================================================================================
@@ -238,8 +239,8 @@ func dodge_keep(idx, t, dist_in = -1.0):
 		return                          # already jumping clear of this one
 	var a = host.attacks[idx]
 	var total = 1.0
-	var dist = ChoreoKit.dodge_motion(host.player_pack, "dodge_" + a.dir, total * 0.5, total).x if dist_in < 0.0 else dist_in
-	var held = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total()).x if dist_in < 0.0 else 0.0
+	var dist = ChoreoKit.dodge_motion(host.player_pack, "dodge_" + a.dir, total * 0.5, total).x * host.dodge_share if dist_in < 0.0 else dist_in
+	var held = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total()).x * host.dodge_share if dist_in < 0.0 else 0.0
 	var now = Keep.at(keep, t)
 	var left = max(now.p - now.e, 0.0)          # what the enemy had not yet followed of the last dodge
 	drive_from -= now.e                          # ... and what it had is ground already
@@ -400,13 +401,15 @@ func update_enemy(t, delta):
 		off = off.duplicate()
 		off.enemy = lerp(keep_off.enemy, off.enemy, after.blend)
 		off.player = lerp(keep_off.player, off.player, after.blend)
+	off = off.duplicate()
+	off.player *= host.footwork_share
 	host.motion = off
 	host.knock = lerp(host.knock, 0.0, min(1.0, host.KNOCK_RETURN * delta))
 	var shake = MoveKit.shake_at(host.attacks, st, t, host.cfg)
 	host.enemy_stand = Vector2(min(host.enemy_home.x - off.enemy + push_at("enemy", t) - after.e + drive_at(t) - spread_at(t), host.arena.end.x - host.get_viewport_rect().size.x * 0.05), host.enemy_home.y - off.lift)
 	host.enemy.position = host.enemy_stand + Vector2(host.knock, 0) + shake
 	var dodge = ChoreoKit.dodge_motion(host.player_pack, player_pose, t - player_start, _pose_total())
-	host.player.position = Vector2(max(host.player_home.x + off.player - max(dodge.x - _evade_x(t), after.p) - _evade_x(t) - push_at("player", t) + drive_at(t, DRIVE_FOLLOW) - spread_at(t), host.arena.position.x + host.get_viewport_rect().size.x * 0.05), host.player_home.y - dodge.y)
+	host.player.position = Vector2(max(host.player_home.x + off.player - max(dodge.x * host.dodge_share - _evade_x(t), after.p) - _evade_x(t) - push_at("player", t) + drive_at(t, DRIVE_FOLLOW) - spread_at(t), host.arena.position.x + host.get_viewport_rect().size.x * 0.05), host.player_home.y - dodge.y)
 	move = director_at(t)
 	if not move.empty():
 		var base_gap = host.enemy_stand.x - host.player.position.x

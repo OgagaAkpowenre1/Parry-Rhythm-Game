@@ -762,7 +762,10 @@ static func air_height_q(air, q):
 static func air_descent(air, u):
 	var land = float(air.land)
 	u = clamp(u, 0.0, 1.0)
-	return land * (1.0 - u * u)
+	var g = float(air.get("ground_u", 1.0))          # the point of the landing frames where the feet are down
+	if u >= g:
+		return 0.0
+	return land * (1.0 - (u / g) * (u / g))
 
 
 # the height during the wind-up of entry `a` at time t: the frame based profile when it has one, else the time based curve

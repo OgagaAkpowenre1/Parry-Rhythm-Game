@@ -242,6 +242,8 @@ const InspectOverlay = preload("res://inspect_overlay.gd")
 var inspecting = false           # F8: frozen; "." steps one frame
 var overlay = null
 var finish_until = 0.0           # speed lines after a phrase's last parry
+var footwork_share = 0.4         # (Settings) how much you step with the choreography
+var dodge_share = 0.7            # (Settings) how far dodges carry you back
 var warn_follow = true           # quick follow-ups: the second blow is shown early and bright
 var spacing = true               # chained attacks land a step apart
 var arena = Rect2()              # the whole stage; wider than the screen, the camera slides along it
@@ -284,6 +286,8 @@ func _ready():
 	trail_other = GameSettings.get_trail_other()
 	spacing = GameSettings.get_spacing()
 	warn_follow = GameSettings.get_warn_follow()
+	footwork_share = GameSettings.get_footwork()
+	dodge_share = GameSettings.get_dodge_share()
 	counter_ghosts = GameSettings.get_counter_ghosts()
 	push_scale = GameSettings.get_push_scale()
 	endless_counter = GameSettings.get_endless_counter()
@@ -485,6 +489,10 @@ func _ready():
 		hud.mount_bottom(meter)
 
 	timer.start()
+	if Engine.has_meta("render") and bool(Engine.get_meta("render")):
+		Engine.set_meta("render", false)
+		timer.stop()
+		call_deferred("_render_video")
 
 
 func _make_tint_material(shader):
@@ -544,6 +552,66 @@ func _prepare_attacks():
 	if not unarmed.empty():
 		push_warning("No projectile art for ranged move(s) %s: they strike up close" % PoolStringArray(unarmed).join(", "))
 	attacks = MoveKit.prepare(attacks, enemy_pack, cfg)
+
+
+# ---- rendering a video (fight menu) ------------------------------------------------------------------------
+# A perfect fight drawn one picture at a time, however long each takes, so a slow computer still gives a smooth video.
+# The pictures, the cue sounds and a make_video.bat (needs ffmpeg) land in user://video/.
+const RENDER_FPS = 30.0
+
+
+func _render_video():
+	var song_path = GameSettings.get_pick("song", MAP_DIR + MAP_FILE)
+	var audio = SongLibrary.audio_for(song_path)
+	var dir = "user://video/%d" % OS.get_unix_time()
+	Directory.new().make_dir_recursive(dir)
+	autoplay = true
+	autoplay_used = true
+	offset = 0.0                                   # calibration is for your ears and hands, not for a file
+	_on_Timer_timeout()
+	set_inspecting(true)
+	if overlay != null:
+		toggle_overlay()
+	label.text = ""
+	_time_override = 0.0
+	var finish = 5.0
+	if not attacks.empty():
+		finish = attacks.back().t + FightKit.hold_len(attacks.back()) + 3.0
+	var frame = 0
+	while frame / RENDER_FPS <= finish and not Input.is_key_pressed(KEY_ESCAPE):
+		_time_override = frame / RENDER_FPS
+		hitstop_until = 0
+		_advance(1.0 / RENDER_FPS)
+		yield(VisualServer, "frame_post_draw")
+		var img = get_viewport().get_texture().get_data()
+		img.flip_y()
+		img.save_png("%s/f%06d.png" % [dir, frame])
+		frame += 1
+		OS.set_window_title("Rendering %d%%  (Esc stops)" % int(100.0 * frame / RENDER_FPS / finish))
+		yield(get_tree(), "idle_frame")
+	_write_video_script(dir, audio)
+	OS.set_window_title("Render finished")
+	OS.shell_open(ProjectSettings.globalize_path(dir))
+	get_tree().change_scene("res://Menu.tscn")
+
+
+func _write_video_script(dir, audio):
+	var inputs = "-framerate %d -i f%%06d.png" % int(RENDER_FPS)
+	var sounds = 0
+	if audio != "" and File.new().file_exists(audio):
+		inputs += " -i \"%s\"" % ProjectSettings.globalize_path(audio)
+		sounds += 1
+	if cue_player != null and cue_player.stream is AudioStreamSample:
+		cue_player.stream.save_to_wav(dir + "/cues.wav")
+		inputs += " -i cues.wav"
+		sounds += 1
+	var mix = ""
+	if sounds == 2:
+		mix = " -filter_complex \"[1:a][2:a]amix=inputs=2:duration=longest[a]\" -map 0:v -map \"[a]\""
+	var f = File.new()
+	if f.open(dir + "/make_video.bat", File.WRITE) == OK:
+		f.store_string("ffmpeg %s%s -c:v libx264 -preset veryfast -pix_fmt yuv420p -shortest video.mp4\r\npause\r\n" % [inputs.replace("%", "%%"), mix])
+		f.close()
 
 
 # ---- inspecting a fight ----------------------------------------------------------------------------------

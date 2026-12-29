@@ -45,6 +45,11 @@ func _sprite(proj, item, pos):
 	var size = float(item.get("size", 1.0))
 	s.scale = Vector2(size, size)                   # about its origin: offset scales with it
 	s.modulate = Color(1, 1, 1, clamp(float(item.get("opacity", 1.0)), 0.0, 1.0))
+	# turn and centre: positive is clockwise for art drawn facing right, mirrored with it
+	s.rotation += deg2rad(float(item.get("angle", 0.0))) * (-1.0 if s.flip_h else 1.0)
+	if item.get("center", false) and s.texture != null and not s.region_enabled:
+		var mid = _middle(s.texture)
+		s.offset = Vector2(-(s.texture.get_width() - mid.x) if s.flip_h else -mid.x, -mid.y)
 	s.rotation = item.rot
 	s.z_index = -1 if item.behind else 3
 	s.visible = true
@@ -96,3 +101,14 @@ func _mark(id, attack, pos):
 func clear():
 	begin()
 	finish()
+
+
+var _middles = {}
+
+
+# the middle of what is actually drawn, wherever the artist's cross mark is
+func _middle(tex):
+	if not _middles.has(tex):
+		var used = tex.get_data().get_used_rect()
+		_middles[tex] = used.position + used.size * 0.5 if used.size != Vector2() else tex.get_size() * 0.5
+	return _middles[tex]

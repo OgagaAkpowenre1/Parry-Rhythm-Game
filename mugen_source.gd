@@ -74,6 +74,33 @@ const SEQUENCE_BASE = 90000
 var sequence_problems = []
 
 
+# a sequence may use other sequences as steps: those are compiled first. One that leads back to itself is reported.
+func _in_use_order(seqs, names):
+	var by_id = {}
+	for name in names:
+		by_id[str(int(seqs[name].get("id", 0)))] = name
+	var out = []
+	var state = {}
+	for name in names:
+		_visit(seqs, name, by_id, state, out)
+	return out
+
+
+func _visit(seqs, name, by_id, state, out):
+	if state.get(name, 0) == 2:
+		return
+	if state.get(name, 0) == 1:
+		sequence_problems.append("Sequence '%s' contains itself" % name)
+		return
+	state[name] = 1
+	for st in seqs[name].get("steps", []):
+		var id = str(int(st.get("action", -1)))
+		if by_id.has(id):
+			_visit(seqs, by_id[id], by_id, state, out)
+	state[name] = 2
+	out.append(name)
+
+
 func apply_sequences(seqs):
 	for k in actions.keys():
 		if actions[k].get("virtual", false):
@@ -81,7 +108,7 @@ func apply_sequences(seqs):
 	sequence_problems = []
 	var names = seqs.keys()
 	names.sort()
-	for name in names:
+	for name in _in_use_order(seqs, names):
 		var seq = seqs[name]
 		var id = str(int(seq.get("id", 0)))
 		if id == "0" or (actions.has(id) and not actions[id].get("virtual", false)):

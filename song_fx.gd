@@ -9,6 +9,7 @@ const TYPES = ["flash", "background", "bars", "lines", "shake", "zoom", "text", 
 const TARGETS = ["both", "enemy", "player"]
 const DEFAULT_DUR = {"flash": 0.3, "background": 4.0, "bars": 4.0, "lines": 1.0, "shake": 0.4, "zoom": 1.5, "text": 2.0, "aura": 4.0}
 const KIAI_COLOR = "ff9a2a"
+const LINE_STYLES = ["impact", "speed", "falling", "diagonal", "burst", "slashes"]
 
 
 static func path_for(chart_path):
@@ -137,6 +138,7 @@ static func state_at(events, t):
 				col.a = power * fade
 				if col.a > s.lines.a:
 					s.lines = col
+					s["lines_style"] = str(e.get("style", "impact"))
 			"shake":
 				s.shake = max(s.shake, power * (1.0 - age / dur))
 			"zoom":

@@ -26,6 +26,7 @@ onready var note_label = $Centre/Box/Note
 var show_drafts = false
 var best_label
 var auto_check
+var render_check
 
 
 func _ready():
@@ -37,6 +38,10 @@ func _ready():
 	auto_check.text = "Watch a perfect fighter (autoplay, not saved)"
 	auto_check.pressed = Engine.has_meta("autoplay") and bool(Engine.get_meta("autoplay"))
 	$Centre/Box/Row.add_child(auto_check)
+	render_check = CheckBox.new()
+	render_check.text = "Render a video of it"
+	render_check.hint_tooltip = "Draws a perfect fight picture by picture into the data folder (slow, but smooth however slow the PC)"
+	$Centre/Box/Row.add_child(render_check)
 	for fi in SongLibrary.fighters():
 		if "player" in fi["roles"]:
 			players.append(fi)
@@ -201,6 +206,7 @@ func _start():
 	if s == null or s["osu"] == "" or e == null or p == null:
 		return
 	Engine.set_meta("autoplay", auto_check.pressed)
+	Engine.set_meta("render", render_check.pressed)
 	GameSettings.set_pick("song", s["osu"])
 	GameSettings.set_pick("enemy", e["json"])
 	GameSettings.set_pick("player", p["json"])

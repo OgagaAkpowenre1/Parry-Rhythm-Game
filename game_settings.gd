@@ -284,3 +284,12 @@ static func forget_loaded():
 # the window: it is freed (and the pictures with it) before the renderer shuts down, which the Engine singleton is not
 static func _holder():
 	return Engine.get_main_loop().root
+
+
+# how much of the choreography's stepping in and out you copy (0 = you stand your ground and the enemy does the moving)
+static func get_footwork():
+	return clamp(float(get_value("fight", "footwork", 0.4)), 0.0, 1.0)
+
+
+static func get_dodge_share():
+	return clamp(float(get_value("fight", "dodge_share", 0.7)), 0.3, 1.0)

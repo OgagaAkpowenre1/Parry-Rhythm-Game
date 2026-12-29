@@ -83,7 +83,7 @@ static func scan_def(def_path):
 	# the fighter's own constants: how fast it walks and runs, how it jumps (see read_motion)
 	var cns_path = _find_rel(def_path.get_base_dir(), str(info["cns"])) if str(info["cns"]) != "" else ""
 	hints["motion"] = read_motion(read_text(cns_path)) if cns_path != "" else {"found": false}
-	var acc = {"projectiles": [], "helpers": [], "statedef_anim": {}, "changeanim": [], "unreadable": []}
+	var acc = {"projectiles": [], "helpers": [], "explods": [], "statedef_anim": {}, "changeanim": [], "unreadable": []}
 	for name in info["state_files"]:
 		var p = _find_rel(def_path.get_base_dir(), str(name))
 		var text = read_text(p) if p != "" else ""
@@ -93,6 +93,17 @@ static func scan_def(def_path):
 		hints["scanned"].append(str(name))
 		_scan_states(text, str(name).get_file(), acc)
 	hints["projectiles"] = acc["projectiles"]
+	# an effect belongs to the animation its state shows
+	hints["explods"] = []
+	for x in acc["explods"]:
+		var owners = []
+		if acc["statedef_anim"].has(str(x.stateno)):
+			owners.append(int(acc["statedef_anim"][str(x.stateno)]))
+		for c in acc["changeanim"]:
+			if str(c["stateno"]) == str(x.stateno):
+				owners.append(int(c["anim"]))
+		for o in owners:
+			hints["explods"].append({"attack": o, "anim": x.anim, "elem": x.elem, "x": x.x, "y": x.y})
 	hints["unreadable"] = acc["unreadable"]
 	# a helper shows whatever its starting state animates
 	var seen = {}
@@ -219,6 +230,20 @@ static func _flush_section(kind, label, owner, params, file_name, acc):
 	if kind != "state":
 		return
 	var t = str(params.get("type", "")).to_lower()
+	if t == "explod":
+		var elem = 1
+		for k in params:
+			if k.begins_with("trigger"):
+				var v = str(params[k]).to_lower().replace(" ", "")
+				var at = v.find("animelem=")
+				if at >= 0 and v.substr(at + 9).split(",")[0].is_valid_integer():
+					elem = int(v.substr(at + 9).split(",")[0])
+		var xy = str(params.get("pos", "0,0")).split(",")
+		var x = float(xy[0].strip_edges()) if xy[0].strip_edges().is_valid_float() else 0.0
+		var y = float(xy[1].strip_edges()) if xy.size() > 1 and xy[1].strip_edges().is_valid_float() else 0.0
+		if owner != null and params.has("anim") and _is_anim_number(params["anim"]):
+			acc["explods"].append({"stateno": owner, "anim": int(str(params["anim"]).strip_edges()), "elem": elem, "x": x, "y": y})
+		return
 	if t == "projectile":
 		var g = {"state": label, "file": file_name}
 		for pair in [["projanim", "fly"], ["projhitanim", "hit"], ["projremanim", "remove"], ["projcancelanim", "cancel"]]:

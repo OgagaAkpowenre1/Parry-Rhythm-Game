@@ -24,11 +24,23 @@ func trigger(who, mv, fid, key, sprite, pack, face, t):
 		st = [key, -1]
 		seen[who] = st
 	var last = st[1]
+	var due = []
 	for fx in mv.effects:
 		var at = int(fx.at)
 		# reached (or passed, when frames are skipped), and again each time a hold's loop comes round to it
 		if (last < at and cur >= at) or (cur < last and cur >= at and at >= int(mv.get("loop_from", 0))):
-			live.append({"t0": t, "fx": fx, "pack": pack, "face": face, "sprite": sprite, "pos": sprite.position})
+			due.append(fx)
+	# several frames skipped at once (a strike that starts late in the animation): keep their spacing, one after another
+	var times = mv.get("frame_t", [])
+	var first = 1.0e9
+	for fx in due:
+		if int(fx.at) < times.size():
+			first = min(first, float(times[int(fx.at)]))
+	for fx in due:
+		var wait = float(fx.get("delay", 0.0))
+		if int(fx.at) < times.size() and first < 1.0e9:
+			wait += float(times[int(fx.at)]) - first
+		live.append({"t0": t + wait, "fx": fx, "pack": pack, "face": face, "sprite": sprite, "pos": sprite.position})
 	st[1] = cur
 
 
@@ -48,7 +60,10 @@ func update(t):
 	for item in live:
 		var fx = item.fx
 		var pack = item.pack
-		var e = max(t - item.t0, 0.0) * max(float(fx.get("speed", 1.0)), 0.05)
+		if t < item.t0:
+			keep.append(item)
+			continue
+		var e = (t - item.t0) * max(float(fx.get("speed", 1.0)), 0.05)
 		var length = pack.anim_length(fx.anim)
 		if length <= 0.0 or e >= length * max(int(fx.get("loops", 1)), 1) - 0.0001:
 			continue
@@ -72,6 +87,7 @@ func update(t):
 		s.position = base + Vector2(float(fx.x) * forward, float(fx.y))
 		s.offset = Vector2(-(float(fx.canvas[0]) - float(fx.anchor[0])) if flip else -float(fx.anchor[0]), -float(fx.anchor[1]))
 		s.scale = Vector2(size, size)
+		s.rotation = deg2rad(float(fx.get("angle", 0.0)) + float(fx.get("spin", 0.0)) * (t - item.t0)) * (-1.0 if flip else 1.0)
 		s.modulate = Color(1, 1, 1, clamp(float(fx.get("opacity", 1.0)), 0.0, 1.0))
 		s.z_index = -1 if fx.get("behind", false) else 6
 		s.visible = true

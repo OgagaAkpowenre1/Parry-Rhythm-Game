@@ -189,7 +189,12 @@ static func jump_height(r, x, last):
 		return peak + (land - peak) * s2 * s2
 	if not bool(r.get("lift_down", false)):
 		return land
-	var u = clamp((x - from + 1.0) / max(last - from + 1.0, 1.0), 0.0, 1.0)
+	var ground = float(r.get("lift_ground", -1))
+	if ground >= 0.0:
+		if x >= ground:
+			return 0.0
+		last = max(ground - 1.0, from)
+	var u = clamp((x - from + 1.0) / max(last - from + 1.0 + (1.0 if ground >= 0.0 else 0.0), 1.0), 0.0, 1.0)
 	return land * (1.0 - u * u)
 
 
@@ -224,7 +229,7 @@ static func _pose_lift(r, a, rng, i):
 
 # sets the height of the slot's entry that plays frames from_i..to_i of action aid, default or variant. `jump` holds the
 # "lift..." keys (see jump_height); no height in it removes them.
-const LIFT_KEYS = ["lift", "lift_shape", "lift_take", "lift_apex", "lift_from", "lift_land", "lift_down"]
+const LIFT_KEYS = ["lift", "lift_shape", "lift_take", "lift_apex", "lift_from", "lift_land", "lift_down", "lift_ground"]
 
 
 static func set_lift(m, slot, aid, from_i, to_i, jump):
@@ -1587,6 +1592,16 @@ static func build(src, m, out_dir, measure = null):
 					mv["air"][k] = int(e["air"][k])
 			if e["air"].get("descend", false):
 				mv["air"]["descend"] = true
+			var g = int(e.get("air_ground", -1))          # on the ground from this action frame on
+			if g >= 0 and not parts["recovery"].empty():
+				var before = 0.0
+				var total = 0.0
+				for i in parts["recovery"]:
+					var d = src.frame_seconds(a.frames[i], hold) / sp
+					total += d
+					if i < g:
+						before += d
+				mv["air"]["ground_u"] = clamp(before / max(total, 0.001), 0.05, 1.0)
 		var effects = []
 		for k in range(e.get("effects", []).size()):
 			var ef = e["effects"][k]
@@ -1615,11 +1630,19 @@ static func build(src, m, out_dir, measure = null):
 					"x": _scaled(ef.get("x", 0), scale), "y": _scaled(ef.get("y", 0), scale),
 					"size": float(ef.get("size", 1.0)), "speed": float(ef.get("speed", 1.0)), "opacity": float(ef.get("opacity", 1.0)),
 					"loops": int(ef.get("loops", 1)), "behind": bool(ef.get("behind", false)), "follow": bool(ef.get("follow", false)),
-					"anchor": [_scaled(egeo["ox"], scale), _scaled(egeo["oy"], scale)],
+					"delay": float(ef.get("delay", 0.0)), "angle": float(ef.get("angle", 0.0)), "spin": float(ef.get("spin", 0.0)),
+					# "center": placed by the middle of what is drawn (the canvas is the union of the drawn pixels)
+					"anchor": [_canvas_px(egeo["cw"], scale) * 0.5, _canvas_px(egeo["ch"], scale) * 0.5] if ef.get("center", false) else [_scaled(egeo["ox"], scale), _scaled(egeo["oy"], scale)],
 					"canvas": [_canvas_px(egeo["cw"], scale), _canvas_px(egeo["ch"], scale)]})
 		if not effects.empty():
 			mv["effects"] = effects
 			mv["frame_no"] = numbers
+			var clock = 0.0
+			var frame_t = []
+			for fr in a.frames:
+				frame_t.append(clock)
+				clock += src.frame_seconds(fr, hold) / sp
+			mv["frame_t"] = frame_t
 			mv["loop_from"] = int(e.get("channel_from", 0)) if str(e.get("channel", "")) == "range" else (parts["contact"][0] if not parts["contact"].empty() else 0)
 		moves[mid] = mv
 		move_order[str(e["dir"])].append(mid)

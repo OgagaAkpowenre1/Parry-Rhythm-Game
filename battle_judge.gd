@@ -145,6 +145,8 @@ func on_parry_success(idx):
 		var miss_by = max(abs(t - host.attacks[idx].t) - PERFECT, 0.0) / max(host.WINDOW - PERFECT, 0.001)
 		if miss_by > 0.0:
 			host.actors.lose_ground(host.actors.LOSE_GROUND * miss_by, t)
+		elif host.pinning:                        # a perfect parry wins a little back
+			host.actors.ground_move(host.actors._enemy_h() * host.actors.PERFECT_GROUND, t)
 	host.stats.parries += 1
 	_log_timing(t - host.attacks[idx].t)
 	host.hitstop(160 if finish else (90 if counter else ChoreoKit.hitstop_for(host.attacks, idx, host.choreo)))
